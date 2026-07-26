@@ -200,7 +200,7 @@
 </template>
 
 <script>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useStore } from 'vuex'
 import { useRouter } from 'vue-router'
 
@@ -217,6 +217,11 @@ export default {
     const store = useStore()
     const router = useRouter()
     const companyId = computed(() => store.getters['company/selectedCompanyId'])
+
+    const saveDraft = () => {
+      sessionStorage.setItem('purchaseDraft', JSON.stringify(form.value))
+    }
+    onBeforeUnmount(saveDraft)
 
     const loading = ref(false)
     const isExtracting = ref(false)
@@ -374,13 +379,10 @@ export default {
     }
 
     const openPartnerForm = () => {
-      // Guardar borrador para no perder datos al ir a crear el proveedor
-      sessionStorage.setItem('purchaseDraft', JSON.stringify(form.value))
       router.push('/partners/new?redirect=/purchases')
     }
 
     const openProductForm = () => {
-      sessionStorage.setItem('purchaseDraft', JSON.stringify(form.value))
       router.push('/inventory/new?redirect=/purchases')
     }
 
@@ -636,8 +638,6 @@ export default {
         
         if (!data.partner_exists) {
           // Redirigir a crear proveedor con redirección de vuelta a compras
-          // Guardamos el borrador de la compra para no perder los items
-          sessionStorage.setItem('purchaseDraft', JSON.stringify(form.value))
           router.push('/partners/new?redirect=/purchases&fromPdf=true')
         }
       } catch (err) {
@@ -650,9 +650,6 @@ export default {
     }
 
     const createNewProduct = (item) => {
-      // Guardar el borrador completo de la compra actual
-      sessionStorage.setItem('purchaseDraft', JSON.stringify(form.value))
-      
       // Guardar los datos del producto a crear
       const productDraft = {
         name: item.description || '',
