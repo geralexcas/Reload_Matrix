@@ -102,7 +102,7 @@
       <small class="form-text">Selecciona una existente o escribe para crear una nueva.</small>
     </div>
     
-    <div class="form-group">
+    <div class="form-group" v-if="!isPurchaseFlow">
       <label for="supplier_id">Proveedor:</label>
       <select 
         id="supplier_id" 
@@ -161,20 +161,6 @@
         placeholder="0.00"
       />
       <small class="form-text">Precio al que se vende el producto</small>
-    </div>
-    
-    <div class="form-group" v-if="isPurchaseFlow">
-      <label for="purchase_quantity">Cantidad a Comprar:*</label>
-      <input 
-        type="number" 
-        id="purchase_quantity" 
-        v-model.number="purchase_quantity" 
-        required
-        min="0.01"
-        step="0.01"
-        placeholder="0.00"
-      />
-      <small class="form-text">Unidades que ingresarán al inventario con la compra</small>
     </div>
     
     <div class="form-group" v-if="!isPurchaseFlow">

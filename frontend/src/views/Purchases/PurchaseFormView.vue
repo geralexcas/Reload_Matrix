@@ -217,8 +217,10 @@ export default {
     const store = useStore()
     const router = useRouter()
     const companyId = computed(() => store.getters['company/selectedCompanyId'])
+    const isSubmitted = ref(false)
 
     const saveDraft = () => {
+      if (isSubmitted.value) return
       sessionStorage.setItem('purchaseDraft', JSON.stringify(form.value))
     }
     onBeforeUnmount(saveDraft)
@@ -466,6 +468,7 @@ export default {
         }
         // Limpiar borrador al guardar
         sessionStorage.removeItem('purchaseDraft')
+        isSubmitted.value = true
         emit('saved')
       } catch (err) {
         console.error('Error al registrar compra:', err.response?.data)
