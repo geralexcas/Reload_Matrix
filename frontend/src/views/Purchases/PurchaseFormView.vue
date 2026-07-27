@@ -56,10 +56,10 @@
           <div class="form-group mb-0">
             <label>Método de Pago *</label>
             <select v-model="form.payment_method" required class="form-control">
-              <option value="CASH">Efectivo</option>
-              <option value="BANK_TRANSFER">Transferencia</option>
-              <option value="CHECK">Cheque</option>
-              <option value="CREDIT">Crédito</option>
+              <option value="CASH">{{ t('purchases.paymentMethod.CASH') }}</option>
+              <option value="BANK_TRANSFER">{{ t('purchases.paymentMethod.BANK_TRANSFER') }}</option>
+              <option value="CHECK">{{ t('purchases.paymentMethod.CHECK') }}</option>
+              <option value="CREDIT">{{ t('purchases.paymentMethod.CREDIT') }}</option>
             </select>
           </div>
         </div>
@@ -203,6 +203,7 @@
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useStore } from 'vuex'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 
 export default {
   name: 'PurchaseFormView',
@@ -216,6 +217,7 @@ export default {
   setup(props, { emit }) {
     const store = useStore()
     const router = useRouter()
+    const { t } = useI18n()
     const companyId = computed(() => store.getters['company/selectedCompanyId'])
     const isSubmitted = ref(false)
 
@@ -692,7 +694,9 @@ export default {
       formatNumber,
       submitPurchase,
       openPartnerForm,
-      openProductForm
+      openProductForm,
+      isSubmitted,
+      t
     }
   }
 }

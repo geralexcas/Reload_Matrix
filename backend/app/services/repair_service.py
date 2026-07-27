@@ -22,9 +22,15 @@ class RepairService:
         """
         Generates the next repair order number using the InvoiceResolution table with row-level locking.
         Uses resolution_type='REPAIR'.
+
+        ponytail: el contador de InvoiceResolution es la fuente de verdad, pero como
+        cortafuego ante resoluciones desincronizadas (p.ej. creadas con current_number=1
+        cuando ya existen órdenes REP-00000001 de otras empresas) calculamos el
+        máximo número ya usado para esta empresa y tomamos max(contador, max_existente+1).
         """
         from app.models.sql.invoicing import InvoiceResolution
-        
+        from sqlalchemy import func as sa_func
+
         # Find the active resolution for repairs, locking it for update
         resolution = (
             self.db.query(InvoiceResolution)
@@ -38,7 +44,6 @@ class RepairService:
         )
 
         if not resolution:
-            # Create a default resolution "REP-"
             resolution = InvoiceResolution(
                 company_id=company_id,
                 resolution_type="REPAIR",
@@ -50,14 +55,48 @@ class RepairService:
             self.db.add(resolution)
             self.db.flush()
 
+        # Cortafuego: sincronizar el contador con el máximo número ya persistido
+        # para esta empresa, evitando colisiones con órdenes previas.
+        prefix_len = len(resolution.prefix)
+        max_existing_row = (
+            self.db.query(sa_func.max(RepairOrder.order_number))
+            .filter(RepairOrder.company_id == company_id)
+            .first()
+        )
+        max_existing = 0
+        if max_existing_row and max_existing_row[0]:
+            num_str = max_existing_row[0] or ""
+            if num_str.startswith(resolution.prefix):
+                try:
+                    max_existing = int(num_str[prefix_len:])
+                except ValueError:
+                    max_existing = 0
+
+        if resolution.current_number <= max_existing:
+            resolution.current_number = max_existing + 1
+            logger.warning(
+                "Reparando resolución REPAIR company_id=%s: current_number estaba "
+                "desincronizado (<= %d), ajustado a %d",
+                company_id,
+                max_existing,
+                resolution.current_number,
+            )
+
         # Generate the next number
         next_number = resolution.current_number
         formatted_number = f"{resolution.prefix}{next_number:08d}"
-        
+
         # Increment the sequence
         resolution.current_number += 1
         self.db.flush()
-        
+
+        logger.info(
+            "Generated repair number %s for company_id=%s, next will be %d",
+            formatted_number,
+            company_id,
+            resolution.current_number,
+        )
+
         return formatted_number
 
     # Technician methods

@@ -42,6 +42,23 @@ export default {
     balanceGeneral: 'Balance General',
     formulario350: 'Formulario 350',
   },
+  purchases: {
+    title: 'Compras',
+    paymentMethod: {
+      CASH: 'Efectivo',
+      BANK_TRANSFER: 'Transferencia',
+      CHECK: 'Cheque',
+      CREDIT: 'Crédito'
+    },
+    status: {
+      DRAFT: 'Borrador',
+      ISSUED: 'Emitida',
+      PAID: 'Pagada',
+      PARTIAL: 'Parcial',
+      OVERDUE: 'Vencida',
+      CANCELLED: 'Cancelada'
+    }
+  },
   common: {
     save: 'Guardar',
     cancel: 'Cancelar',

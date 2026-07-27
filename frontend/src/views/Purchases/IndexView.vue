@@ -43,12 +43,12 @@
             <label>Estado</label>
             <select v-model="filters.status" @change="fetchPurchasesList">
               <option value="">Todos</option>
-              <option value="DRAFT">Borrador</option>
-              <option value="ISSUED">Emitida</option>
-              <option value="PAID">Pagada</option>
-              <option value="PARTIAL">Parcial</option>
-              <option value="OVERDUE">Vencida</option>
-              <option value="CANCELLED">Cancelada</option>
+              <option value="DRAFT">{{ t('purchases.status.DRAFT') }}</option>
+              <option value="ISSUED">{{ t('purchases.status.ISSUED') }}</option>
+              <option value="PAID">{{ t('purchases.status.PAID') }}</option>
+              <option value="PARTIAL">{{ t('purchases.status.PARTIAL') }}</option>
+              <option value="OVERDUE">{{ t('purchases.status.OVERDUE') }}</option>
+              <option value="CANCELLED">{{ t('purchases.status.CANCELLED') }}</option>
             </select>
           </div>
           <div class="filter-group">
@@ -84,11 +84,11 @@
               <td>{{ formatDate(purchase.purchase_date) }}</td>
               <td>{{ purchase.partner?.name || 'N/A' }}</td>
               <td>
-                <span class="badge badge-info">{{ purchase.payment_method }}</span>
+                <span class="badge badge-info">{{ t('purchases.paymentMethod.' + purchase.payment_method) }}</span>
               </td>
               <td>
                 <span :class="['badge', getStatusClass(purchase.status)]">
-                  {{ purchase.status }}
+                  {{ t('purchases.status.' + purchase.status) }}
                 </span>
               </td>
               <td>${{ formatNumber(purchase.total_amount) }}</td>
@@ -162,6 +162,7 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useStore } from 'vuex'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import PurchaseFormView from './PurchaseFormView.vue'
 import PaymentModal from './PaymentModal.vue'
 import PurchaseDetailModal from './PurchaseDetailModal.vue'
@@ -176,6 +177,7 @@ export default {
   setup() {
     const store = useStore()
     const router = useRouter()
+    const { t } = useI18n()
     const companyId = computed(() => store.getters['company/selectedCompanyId'])
 
     const purchases = ref([])
@@ -379,7 +381,8 @@ export default {
       editPurchase,
       openPaymentModal,
       confirmCancel,
-      onPaymentRegistered
+      onPaymentRegistered,
+      t
     }
   }
 }

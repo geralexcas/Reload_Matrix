@@ -42,6 +42,23 @@ export default {
     balanceGeneral: 'Balance Sheet',
     formulario350: 'Form 350',
   },
+  purchases: {
+    title: 'Purchases',
+    paymentMethod: {
+      CASH: 'Cash',
+      BANK_TRANSFER: 'Bank Transfer',
+      CHECK: 'Check',
+      CREDIT: 'Credit'
+    },
+    status: {
+      DRAFT: 'Draft',
+      ISSUED: 'Issued',
+      PAID: 'Paid',
+      PARTIAL: 'Partial',
+      OVERDUE: 'Overdue',
+      CANCELLED: 'Cancelled'
+    }
+  },
   common: {
     save: 'Save',
     cancel: 'Cancel',

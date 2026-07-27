@@ -55,7 +55,7 @@
               </td>
               <td>
                 <span :class="['badge', `badge-${(order.status || 'received').toLowerCase().replace(' ', '_')}`]">
-                  {{ $t(`common.${(order.status || 'received').toLowerCase()}`) }}
+                  {{ t(`common.${(order.status || 'received').toLowerCase()}`) }}
                 </span>
               </td>
               <td class="text-right">${{ Number(order.total_amount || 0).toLocaleString() }}</td>
@@ -260,7 +260,7 @@
           <div class="detail-row">
             <span class="detail-label">Estado:</span>
             <span :class="['badge', `badge-${selectedOrder.status?.toLowerCase().replace('_', '')}`]">
-              {{ $t(`common.${selectedOrder.status?.toLowerCase()}`) }}
+              {{ t(`common.${selectedOrder.status?.toLowerCase()}`) }}
             </span>
           </div>
           <div class="detail-row">
@@ -304,6 +304,7 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useStore } from 'vuex'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import api from '@/services/api'
 
 export default {
@@ -311,6 +312,7 @@ export default {
   setup() {
     const store = useStore()
     const router = useRouter()
+    const { t } = useI18n()
     const companyId = computed(() => store.getters['company/selectedCompanyId'])
 
     const orders = ref([])
@@ -572,7 +574,8 @@ export default {
       addDeviceType,
       createOrder,
       viewOrder,
-      confirmCancelOrder
+      confirmCancelOrder,
+      t
     }
   }
 }

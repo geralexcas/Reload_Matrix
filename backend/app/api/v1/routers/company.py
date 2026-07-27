@@ -113,6 +113,30 @@ def create_company(
 
     accounting_svc = accounting_service.AccountingService(db)
     accounting_svc.create_default_chart_of_accounts(db_company.id)
+
+    # Sembrar resoluciones por defecto (SALE + REPAIR) para la nueva empresa
+    from app.models.sql.invoicing import InvoiceResolution
+    for rtype, prefix in (("SALE", "INV-"), ("REPAIR", "REP-")):
+        existing = (
+            db.query(InvoiceResolution)
+            .filter(
+                InvoiceResolution.company_id == db_company.id,
+                InvoiceResolution.resolution_type == rtype,
+                InvoiceResolution.is_active == True,
+            )
+            .first()
+        )
+        if not existing:
+            db.add(
+                InvoiceResolution(
+                    company_id=db_company.id,
+                    resolution_type=rtype,
+                    prefix=prefix,
+                    start_number=1,
+                    current_number=1,
+                    is_active=True,
+                )
+            )
     db.commit()
 
     return db_company
