@@ -226,6 +226,11 @@ export default {
 
     const toggleMenu = (menu) => {
       expandedMenus.value[menu] = !expandedMenus.value[menu]
+      if (expandedMenus.value[menu]) {
+        Object.keys(expandedMenus.value).forEach(k => {
+          if (k !== menu) expandedMenus.value[k] = false
+        })
+      }
     }
 
     return {
@@ -243,7 +248,7 @@ export default {
 <style scoped>
 .sidebar {
   width: 250px;
-  min-height: 100vh;
+  height: 100vh;
   background-color: #1a1a2e;
   color: #eee;
   transition: width 0.3s ease;
@@ -251,6 +256,8 @@ export default {
   left: 0;
   top: 0;
   z-index: 100;
+  display: flex;
+  flex-direction: column;
 }
 
 .sidebar.collapsed {
@@ -283,9 +290,10 @@ export default {
 .sidebar-nav {
   padding: 0.5rem 0;
   overflow-y: auto;
-  max-height: calc(100vh - 60px);
+  flex: 1;
+  min-height: 0;
   scrollbar-width: thin;
-  scrollbar-color: #333 #1a1a2e;
+  scrollbar-color: #555 #1a1a2e;
 }
 
 .sidebar-nav::-webkit-scrollbar {
@@ -297,12 +305,12 @@ export default {
 }
 
 .sidebar-nav::-webkit-scrollbar-thumb {
-  background: #333;
+  background: #555;
   border-radius: 3px;
 }
 
 .sidebar-nav::-webkit-scrollbar-thumb:hover {
-  background: #555;
+  background: #777;
 }
 
 .nav-item {
