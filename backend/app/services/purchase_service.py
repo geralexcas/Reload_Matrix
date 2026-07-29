@@ -808,7 +808,7 @@ Responde ÚNICAMENTE con un objeto JSON con la siguiente estructura (sin formato
         
         try:
             response = client.models.generate_content(
-                model='gemini-2.5-flash',
+                model=settings.GEMINI_MODEL,
                 contents=[
                     types.Part.from_bytes(data=file_content, mime_type='application/pdf'),
                     prompt

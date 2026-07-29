@@ -44,6 +44,7 @@ class Settings(BaseSettings):
 
     # AI Integration
     GEMINI_API_KEY: str = ""
+    GEMINI_MODEL: str = "gemini-flash-latest"
 
     # Backup offsite (S3-compatible: S3, Backblaze B2, MinIO, etc.)
     BACKUP_S3_ENDPOINT: str = ""
