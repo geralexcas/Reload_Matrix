@@ -74,6 +74,23 @@ class UserMeResponse(UserResponse):
     model_config = {"from_attributes": True}
 
 
+class PasswordChange(BaseModel):
+    current_password: str
+    new_password: str = Field(..., min_length=8)
+
+    @field_validator("new_password")
+    @classmethod
+    def _strong(cls, v):
+        from app.core.security import validate_password_strength
+
+        is_valid, message = validate_password_strength(v)
+        if not is_valid:
+            raise ValueError(message)
+        return v
+
+    model_config = {"from_attributes": True}
+
+
 class Token(BaseModel):
     access_token: str
     refresh_token: Optional[str] = None

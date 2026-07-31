@@ -10,8 +10,6 @@ from app.core.database import get_db
 from app.core import security
 from app.api.v1.deps import (
     get_current_superuser,
-    get_current_active_user,
-    get_current_platform_admin,
     require_permission,
 )
 from app.services.backup_service import BackupService
@@ -79,19 +77,48 @@ def get_user(
 def create_user(
     user_data: dict,
     db: Session = Depends(get_db),
-    current_user: user_model.User = Depends(get_current_platform_admin),
+    current_user: user_model.User = Depends(require_permission("users", "create")),
 ):
-    """Create a new user in any tenant (platform admin only).
+    """Create a new user.
 
-    `is_superuser=True` grants tenant-admin privileges within the company.
+    Platform admin (superuser without company_id) can create users in any
+    tenant, optionally granting tenant-admin (is_superuser=True) privileges.
+    Tenant admins (is_superuser with company_id, or any user with company_id
+    and the ``users:create`` permission) can create users ONLY within their
+    own company and NEVER as is_superuser=True.
     """
-    company_id = user_data.get("company_id")
+    is_platform_admin = current_user.is_superuser and not current_user.company_id
+
     email = user_data.get("email")
     username = user_data.get("username")
     password = user_data.get("password")
     full_name = user_data.get("full_name")
     role = user_data.get("role", "VENDEDOR")
-    is_superuser = user_data.get("is_superuser", False)
+    requested_company_id = user_data.get("company_id")
+    requested_is_superuser = user_data.get("is_superuser", False)
+
+    if is_platform_admin:
+        if not requested_company_id:
+            raise HTTPException(
+                status_code=400,
+                detail="company_id is required when platform admin creates a user",
+            )
+        company_id = requested_company_id
+        is_superuser = requested_is_superuser
+    else:
+        # Tenant admin: force own company, forbid superuser and cross-tenant.
+        if requested_company_id is not None and requested_company_id != current_user.company_id:
+            raise HTTPException(
+                status_code=403,
+                detail="Cannot create users in other companies",
+            )
+        company_id = current_user.company_id
+        if requested_is_superuser:
+            raise HTTPException(
+                status_code=403,
+                detail="Only the platform administrator can create tenant administrators",
+            )
+        is_superuser = False
 
     existing = (
         db.query(user_model.User)
@@ -134,19 +161,33 @@ def update_user(
     user_id: int,
     user_data: user_schema.UserCreate,
     db: Session = Depends(get_db),
-    current_user: user_model.User = Depends(get_current_superuser),
+    current_user: user_model.User = Depends(require_permission("users", "update")),
 ):
-    """Update a user (superuser only)."""
+    """Update a user.
+
+    Platform admin can update any user. Tenant admins can only update users
+    within their own company and cannot modify (other) administrators.
+    """
     db_user = db.query(user_model.User).filter(user_model.User.id == user_id).first()
     if not db_user:
         raise HTTPException(status_code=404, detail="User not found")
 
-    # ponytail: tenant-superuser solo puede mutar usuarios de su empresa;
-    # platform-admin (superuser sin company_id) bypass.
     is_platform_admin = current_user.is_superuser and not current_user.company_id
+
+    # ponytail: tenant scope — non-platform-admin cannot touch other tenants.
     if not is_platform_admin and db_user.company_id != current_user.company_id:
         raise HTTPException(
             status_code=403, detail="Not enough permissions to modify this user"
+        )
+
+    # ponytail: tenant admin cannot modify (other) administrators.
+    if (
+        not is_platform_admin
+        and db_user.is_superuser
+        and db_user.id != current_user.id
+    ):
+        raise HTTPException(
+            status_code=403, detail="Cannot modify an administrator"
         )
 
     db_user.email = user_data.email
@@ -164,20 +205,28 @@ def update_user(
 def toggle_user_active(
     user_id: int,
     db: Session = Depends(get_db),
-    current_user: user_model.User = Depends(get_current_superuser),
+    current_user: user_model.User = Depends(require_permission("users", "update")),
 ):
-    """Activate or deactivate a user (superuser only)."""
+    """Activate or deactivate a user."""
     db_user = db.query(user_model.User).filter(user_model.User.id == user_id).first()
     if not db_user:
         raise HTTPException(status_code=404, detail="User not found")
     if db_user.id == current_user.id:
         raise HTTPException(status_code=400, detail="Cannot deactivate yourself")
 
-    # ponytail: tenant-superuser solo muta usuarios de su empresa.
     is_platform_admin = current_user.is_superuser and not current_user.company_id
     if not is_platform_admin and db_user.company_id != current_user.company_id:
         raise HTTPException(
             status_code=403, detail="Not enough permissions to modify this user"
+        )
+    # ponytail: tenant admin cannot touch (other) administrators.
+    if (
+        not is_platform_admin
+        and db_user.is_superuser
+        and db_user.id != current_user.id
+    ):
+        raise HTTPException(
+            status_code=403, detail="Cannot modify an administrator"
         )
 
     db_user.is_active = not db_user.is_active
@@ -190,20 +239,27 @@ def toggle_user_active(
 def delete_user(
     user_id: int,
     db: Session = Depends(get_db),
-    current_user: user_model.User = Depends(get_current_superuser),
+    current_user: user_model.User = Depends(require_permission("users", "delete")),
 ):
-    """Delete a user (superuser only)."""
+    """Delete a user."""
     db_user = db.query(user_model.User).filter(user_model.User.id == user_id).first()
     if not db_user:
         raise HTTPException(status_code=404, detail="User not found")
     if db_user.id == current_user.id:
         raise HTTPException(status_code=400, detail="Cannot delete yourself")
 
-    # ponytail: tenant-superuser solo borra usuarios de su empresa.
     is_platform_admin = current_user.is_superuser and not current_user.company_id
     if not is_platform_admin and db_user.company_id != current_user.company_id:
         raise HTTPException(
             status_code=403, detail="Not enough permissions to delete this user"
+        )
+    if (
+        not is_platform_admin
+        and db_user.is_superuser
+        and db_user.id != current_user.id
+    ):
+        raise HTTPException(
+            status_code=403, detail="Cannot delete an administrator"
         )
 
     db.delete(db_user)
@@ -216,18 +272,25 @@ def reset_user_password(
     user_id: int,
     password_data: dict,
     db: Session = Depends(get_db),
-    current_user: user_model.User = Depends(get_current_superuser),
+    current_user: user_model.User = Depends(require_permission("users", "update")),
 ):
-    """Reset password for a user (superuser only)."""
+    """Reset password for a user."""
     db_user = db.query(user_model.User).filter(user_model.User.id == user_id).first()
     if not db_user:
         raise HTTPException(status_code=404, detail="User not found")
 
-    # ponytail: tenant-superuser solo resetea passwords de su empresa.
     is_platform_admin = current_user.is_superuser and not current_user.company_id
     if not is_platform_admin and db_user.company_id != current_user.company_id:
         raise HTTPException(
             status_code=403, detail="Not enough permissions to modify this user"
+        )
+    if (
+        not is_platform_admin
+        and db_user.is_superuser
+        and db_user.id != current_user.id
+    ):
+        raise HTTPException(
+            status_code=403, detail="Cannot modify an administrator"
         )
 
     new_password = password_data.get("new_password")

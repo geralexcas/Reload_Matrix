@@ -184,14 +184,14 @@ class TestPlatformAdminPanel:
         assert body["is_superuser"] is True
         assert body["role"] == "ADMINISTRADOR"
 
-    def test_create_user_tenant_superuser_forbidden(
+    def test_tenant_admin_creates_user_in_own_tenant(
         self, client, test_company, auth_headers
     ):
-        """Tenant-superuser cannot create users (platform admin only)."""
+        """Tenant admin creates a regular user within their own company."""
         payload = {
-            "username": "should_fail",
-            "email": "should_fail@test.com",
-            "full_name": "Should Fail",
+            "username": "tenant_user1",
+            "email": "tenant_user1@test.com",
+            "full_name": "Tenant User One",
             "password": "Test@1234",
             "role": "VENDEDOR",
             "company_id": test_company.id,
@@ -199,4 +199,111 @@ class TestPlatformAdminPanel:
         resp = client.post(
             "/api/v1/admin/users/", json=payload, headers=auth_headers
         )
+        assert resp.status_code == 201
+        body = resp.json()
+        assert body["company_id"] == test_company.id
+        assert body["is_superuser"] is False
+
+    def test_tenant_admin_cannot_create_superuser(
+        self, client, test_company, auth_headers
+    ):
+        """Tenant admin cannot create tenant-admins (is_superuser=True)."""
+        payload = {
+            "username": "tenant_admin_attempt",
+            "email": "tenant_admin_attempt@test.com",
+            "full_name": "Tenant Admin Attempt",
+            "password": "Test@1234",
+            "role": "ADMINISTRADOR",
+            "is_superuser": True,
+            "company_id": test_company.id,
+        }
+        resp = client.post(
+            "/api/v1/admin/users/", json=payload, headers=auth_headers
+        )
         assert resp.status_code == 403
+
+    def test_tenant_admin_cannot_target_other_tenant(
+        self, client, test_company, test_company_b, auth_headers
+    ):
+        """Tenant admin cannot create users in another company."""
+        payload = {
+            "username": "cross_tenant",
+            "email": "cross_tenant@test.com",
+            "full_name": "Cross Tenant",
+            "password": "Test@1234",
+            "role": "VENDEDOR",
+            "company_id": test_company_b.id,
+        }
+        resp = client.post(
+            "/api/v1/admin/users/", json=payload, headers=auth_headers
+        )
+        assert resp.status_code == 403
+
+    def test_tenant_admin_cannot_modify_admin_user(
+        self, client, test_company, auth_headers, platform_admin_headers
+    ):
+        """Tenant admin cannot update/toggle/delete/reset another administrator."""
+        # platform admin crea un segundo admin en el tenant de auth_headers
+        payload = {
+            "username": "other_admin",
+            "email": "other_admin@test.com",
+            "full_name": "Other Admin",
+            "password": "Test@1234",
+            "role": "ADMINISTRADOR",
+            "is_superuser": True,
+            "company_id": test_company.id,
+        }
+        resp = client.post(
+            "/api/v1/admin/users/", json=payload, headers=platform_admin_headers
+        )
+        assert resp.status_code == 201
+        other_admin_id = resp.json()["id"]
+
+        for verb, url, body in [
+            ("put", f"/api/v1/admin/users/{other_admin_id}", {
+                "username": "other_admin",
+                "email": "other_admin@test.com",
+                "password": "Test@1234",
+                "role": "VENDEDOR",
+            }),
+            ("patch", f"/api/v1/admin/users/{other_admin_id}/toggle-active", None),
+            ("delete", f"/api/v1/admin/users/{other_admin_id}", None),
+            ("post", f"/api/v1/admin/users/{other_admin_id}/reset-password/",
+             {"new_password": "NewPass@1234"}),
+        ]:
+            if body is None:
+                resp = getattr(client, verb)(url, headers=auth_headers)
+            else:
+                resp = getattr(client, verb)(url, json=body, headers=auth_headers)
+            assert resp.status_code == 403, f"{verb} {url} should be 403"
+
+    def test_tenant_admin_can_toggle_and_reset_regular_user(
+        self, client, test_company, auth_headers
+    ):
+        """Tenant admin can toggle/reset a regular (non-admin) user."""
+        payload = {
+            "username": "regular_user",
+            "email": "regular_user@test.com",
+            "full_name": "Regular User",
+            "password": "Test@1234",
+            "role": "VENDEDOR",
+            "company_id": test_company.id,
+        }
+        resp = client.post(
+            "/api/v1/admin/users/", json=payload, headers=auth_headers
+        )
+        assert resp.status_code == 201
+        user_id = resp.json()["id"]
+
+        resp = client.patch(
+            f"/api/v1/admin/users/{user_id}/toggle-active", headers=auth_headers
+        )
+        assert resp.status_code == 200
+        assert resp.json()["is_active"] is False
+
+        resp = client.post(
+            f"/api/v1/admin/users/{user_id}/reset-password/",
+            json={"new_password": "NewPass@1234"},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200

@@ -15,6 +15,13 @@
           <button class="close-btn" @click="showForm = false">&times;</button>
         </div>
         <form @submit.prevent="createUser">
+          <div v-if="isPlatformAdmin" class="form-group">
+            <label>Empresa *</label>
+            <select v-model="selectedCompanyId" required>
+              <option value="">Seleccionar empresa...</option>
+              <option v-for="c in companies" :key="c.id" :value="c.id">{{ c.name }}</option>
+            </select>
+          </div>
           <div class="form-group">
             <label>Nombre Completo *</label>
             <input type="text" v-model="form.full_name" required placeholder="Nombre completo" />
@@ -45,6 +52,12 @@
               <option value="TECNICO">Técnico</option>
               <option value="BODEGUERO">Bodeguero</option>
             </select>
+          </div>
+          <div v-if="isPlatformAdmin" class="form-group">
+            <label>
+              <input type="checkbox" v-model="form.is_superuser" />
+              Administrador de la empresa (is_superuser)
+            </label>
           </div>
           <div class="form-actions">
             <button type="button" class="btn btn-secondary" @click="showForm = false">Cancelar</button>
@@ -123,16 +136,33 @@ export default {
         email: '',
         username: '',
         password: '',
-        role: ''
-      }
+        role: '',
+        is_superuser: false
+      },
+      companies: [],
+      selectedCompanyId: null
     }
   },
   computed: {
+    isPlatformAdmin() {
+      return this.$store.getters['auth/isPlatformAdmin']
+    },
     companyId() {
       return this.$store.getters['company/getCompany']?.id || null
     }
   },
   methods: {
+    async fetchCompanies() {
+      try {
+        const res = await api.get('/api/v1/companies/')
+        this.companies = res.data
+        if (this.companies.length === 1) {
+          this.selectedCompanyId = this.companies[0].id
+        }
+      } catch (err) {
+        console.error('Error fetching companies:', err)
+      }
+    },
     async fetchUsers() {
       this.loadingUsers = true
       try {
@@ -156,8 +186,10 @@ export default {
           full_name: this.form.full_name,
           role: this.form.role
         }
-        // Only add company_id if admin has a company
-        if (this.companyId) {
+        if (this.isPlatformAdmin) {
+          payload.company_id = this.selectedCompanyId
+          payload.is_superuser = this.form.is_superuser
+        } else if (this.companyId) {
           payload.company_id = this.companyId
         }
         await api.post('/api/v1/admin/users/', payload)
@@ -179,7 +211,7 @@ export default {
         await api.patch(`/api/v1/admin/users/${user.id}/toggle-active`)
         user.is_active = !user.is_active
       } catch (err) {
-        console.error('Error toggling user status:', err)
+        alert(err.response?.data?.detail || 'Error al cambiar estado del usuario')
       }
     },
     async resetPassword(user) {
@@ -200,8 +232,10 @@ export default {
         email: '',
         username: '',
         password: '',
-        role: ''
+        role: '',
+        is_superuser: false
       }
+      this.selectedCompanyId = null
     },
     getRoleBadge(role) {
       const badges = {
@@ -217,6 +251,9 @@ export default {
   },
   mounted() {
     this.fetchUsers()
+    if (this.isPlatformAdmin) {
+      this.fetchCompanies()
+    }
   }
 }
 </script>
