@@ -133,6 +133,8 @@ export default {
     nonCurrentLiabilities: 'Non-Current Liabilities',
     totalLiabilities: 'Total Liabilities',
     totalEquity: 'Total Equity',
+    retainedEarnings: 'Retained Earnings',
+    utilidad: 'Net Income',
     equation: 'Equation',
   },
   partners: {

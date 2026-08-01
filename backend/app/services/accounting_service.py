@@ -2856,10 +2856,21 @@ class AccountingService:
         patrimonio = self._get_account_balance_by_type(
             company_id, "EQUITY", None, cut_date
         )
+        ingresos = self._get_account_balance_by_type(
+            company_id, "REVENUE", None, cut_date
+        )
+        gastos = self._get_account_balance_by_type(company_id, "EXPENSE", None, cut_date)
+        costos = self._get_account_balance_by_type(company_id, "COST", None, cut_date)
 
         total_activos = sum(a["balance"] for a in activos)
         total_pasivos = sum(a["balance"] for a in pasivos)
-        total_patrimonio = sum(a["balance"] for a in patrimonio)
+        total_patrimonio_cuentas = sum(a["balance"] for a in patrimonio)
+        total_ingresos = sum(a["balance"] for a in ingresos)
+        total_gastos = sum(a["balance"] for a in gastos)
+        total_costos = sum(a["balance"] for a in costos)
+
+        utilidad_ejercicio = total_ingresos - total_gastos - total_costos
+        total_patrimonio = total_patrimonio_cuentas + utilidad_ejercicio
 
         return {
             "company_id": company_id,
@@ -2872,6 +2883,7 @@ class AccountingService:
             "total_pasivos": total_pasivos,
             "patrimonio": patrimonio,
             "total_patrimonio": total_patrimonio,
+            "utilidad_ejercicio": utilidad_ejercicio,
             "ecuacion_verificada": abs(
                 total_activos - (total_pasivos + total_patrimonio)
             )

@@ -438,6 +438,7 @@ class BalanceGeneralResponse(BaseModel):
     total_pasivos: Decimal = Decimal("0.00")
     patrimonio: List[BalanceGeneralAccount] = []
     total_patrimonio: Decimal = Decimal("0.00")
+    utilidad_ejercicio: Decimal = Decimal("0.00")
     ecuacion_verificada: bool = False
 
     model_config = {"from_attributes": True}

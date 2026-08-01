@@ -38,29 +38,11 @@
           <div class="column">
             <h4>{{ $t('accounting.assets') }}</h4>
             <div class="section">
-              <h5>{{ $t('accounting.currentAssets') }}</h5>
-              <div v-for="(item, idx) in data.activos_corrientes" :key="'ac'+idx" class="line-item">
-                <span>{{ item.name }} ({{ item.code }})</span>
+              <div v-for="(item, idx) in data.activos" :key="'ac'+idx" class="line-item">
+                <span>{{ item.account_name }} ({{ item.account_code }})</span>
                 <span class="amount">{{ formatCOP(item.balance) }}</span>
               </div>
               <div class="line-item total">
-                <span>{{ $t('accounting.totalCurrent') }}</span>
-                <span class="amount">{{ formatCOP(data.total_activos_corrientes) }}</span>
-              </div>
-            </div>
-            <div class="section">
-              <h5>{{ $t('accounting.nonCurrentAssets') }}</h5>
-              <div v-for="(item, idx) in data.activos_no_corrientes" :key="'anc'+idx" class="line-item">
-                <span>{{ item.name }} ({{ item.code }})</span>
-                <span class="amount">{{ formatCOP(item.balance) }}</span>
-              </div>
-              <div class="line-item total">
-                <span>{{ $t('accounting.totalNonCurrent') }}</span>
-                <span class="amount">{{ formatCOP(data.total_activos_no_corrientes) }}</span>
-              </div>
-            </div>
-            <div class="section grand-total">
-              <div class="line-item">
                 <span>{{ $t('accounting.totalAssets') }}</span>
                 <span class="amount">{{ formatCOP(data.total_activos) }}</span>
               </div>
@@ -70,29 +52,11 @@
           <div class="column">
             <h4>{{ $t('accounting.liabilities') }}</h4>
             <div class="section">
-              <h5>{{ $t('accounting.currentLiabilities') }}</h5>
-              <div v-for="(item, idx) in data.pasivos_corrientes" :key="'pc'+idx" class="line-item">
-                <span>{{ item.name }} ({{ item.code }})</span>
+              <div v-for="(item, idx) in data.pasivos" :key="'pc'+idx" class="line-item">
+                <span>{{ item.account_name }} ({{ item.account_code }})</span>
                 <span class="amount">{{ formatCOP(item.balance) }}</span>
               </div>
               <div class="line-item total">
-                <span>{{ $t('accounting.totalCurrent') }}</span>
-                <span class="amount">{{ formatCOP(data.total_pasivos_corrientes) }}</span>
-              </div>
-            </div>
-            <div class="section">
-              <h5>{{ $t('accounting.nonCurrentLiabilities') }}</h5>
-              <div v-for="(item, idx) in data.pasivos_no_corrientes" :key="'pnc'+idx" class="line-item">
-                <span>{{ item.name }} ({{ item.code }})</span>
-                <span class="amount">{{ formatCOP(item.balance) }}</span>
-              </div>
-              <div class="line-item total">
-                <span>{{ $t('accounting.totalNonCurrent') }}</span>
-                <span class="amount">{{ formatCOP(data.total_pasivos_no_corrientes) }}</span>
-              </div>
-            </div>
-            <div class="section grand-total">
-              <div class="line-item">
                 <span>{{ $t('accounting.totalLiabilities') }}</span>
                 <span class="amount">{{ formatCOP(data.total_pasivos) }}</span>
               </div>
@@ -103,8 +67,12 @@
             <h4>{{ $t('accounting.equity') }}</h4>
             <div class="section">
               <div v-for="(item, idx) in data.patrimonio" :key="'pat'+idx" class="line-item">
-                <span>{{ item.name }} ({{ item.code }})</span>
+                <span>{{ item.account_name }} ({{ item.account_code }})</span>
                 <span class="amount">{{ formatCOP(item.balance) }}</span>
+              </div>
+              <div v-if="data.utilidad_ejercicio && Number(data.utilidad_ejercicio) !== 0" class="line-item">
+                <span>{{ $t('accounting.utilidad') }}</span>
+                <span class="amount">{{ formatCOP(data.utilidad_ejercicio) }}</span>
               </div>
               <div class="line-item total">
                 <span>{{ $t('accounting.totalEquity') }}</span>
@@ -174,20 +142,18 @@ export default {
         ['NIT', this.data.company_nit],
         ['Fecha Corte', this.data.cut_date],
         [],
-        ['ACTIVOS', '', this.data.total_activos],
-        ...this.data.activos_corrientes.map(a => ['  ' + a.name, a.code, a.balance]),
-        ['Total Corrientes', '', this.data.total_activos_corrientes],
-        ...this.data.activos_no_corrientes.map(a => ['  ' + a.name, a.code, a.balance]),
-        ['Total No Corrientes', '', this.data.total_activos_no_corrientes],
+        ['ACTIVOS'],
+        ...this.data.activos.map(a => ['  ' + a.account_name, a.account_code, a.balance]),
+        ['Total Activos', '', this.data.total_activos],
         [],
-        ['PASIVOS', '', this.data.total_pasivos],
-        ...this.data.pasivos_corrientes.map(p => ['  ' + p.name, p.code, p.balance]),
-        ['Total Corrientes', '', this.data.total_pasivos_corrientes],
-        ...this.data.pasivos_no_corrientes.map(p => ['  ' + p.name, p.code, p.balance]),
-        ['Total No Corrientes', '', this.data.total_pasivos_no_corrientes],
+        ['PASIVOS'],
+        ...this.data.pasivos.map(p => ['  ' + p.account_name, p.account_code, p.balance]),
+        ['Total Pasivos', '', this.data.total_pasivos],
         [],
-        ['PATRIMONIO', '', this.data.total_patrimonio],
-        ...this.data.patrimonio.map(p => ['  ' + p.name, p.code, p.balance]),
+        ['PATRIMONIO'],
+        ...this.data.patrimonio.map(p => ['  ' + p.account_name, p.account_code, p.balance]),
+        ['Utilidad del ejercicio', '', this.data.utilidad_ejercicio || 0],
+        ['Total Patrimonio', '', this.data.total_patrimonio],
         [],
         ['VERIFICACIÓN', '', this.isBalanced ? 'BALANCEADO' : 'DESBALANCEADO']
       ]

@@ -182,6 +182,8 @@ export default {
     nonCurrentLiabilities: 'Pasivos No Corrientes',
     totalLiabilities: 'Total Pasivos',
     totalEquity: 'Total Patrimonio',
+    retainedEarnings: 'Resultado del ejercicio',
+    utilidad: 'Utilidad del ejercicio',
     equation: 'Ecuación',
   },
   repair: {
