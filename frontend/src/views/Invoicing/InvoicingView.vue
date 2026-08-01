@@ -258,12 +258,13 @@
                 <th class="text-center">Cantidad</th>
                 <th class="text-right">Descuento</th>
                 <th class="text-right">Subtotal</th>
+                <th class="text-center">IVA</th>
                 <th class="text-center">Acción</th>
               </tr>
             </thead>
             <tbody>
               <tr v-if="form.items.length === 0">
-                <td colspan="7" class="text-center text-muted p-4">No hay productos agregados.</td>
+                <td colspan="8" class="text-center text-muted p-4">No hay productos agregados.</td>
               </tr>
               <tr v-for="(item, idx) in form.items" :key="idx" :class="{'bg-light': item.assembly_group_id}">
                 <td>
@@ -287,6 +288,15 @@
                   <input type="number" v-model.number="item.discount" class="form-control form-control-sm text-right ml-auto" style="max-width: 100px;" min="0" />
                 </td>
                 <td class="text-right font-weight-bold">{{ formatCOP(getItemSubtotal(item)) }}</td>
+                <td class="text-center">
+                  <input
+                    type="checkbox"
+                    v-model="item.apply_tax"
+                    @change="onItemTaxToggle(item)"
+                    :disabled="!isIvaResponsible"
+                    :title="isIvaResponsible ? 'Aplicar IVA (19%)' : 'Empresa no responsable de IVA'"
+                  />
+                </td>
                 <td class="text-center">
                   <button type="button" class="btn-icon text-danger" @click="removeItem(idx)" title="Eliminar">🗑️</button>
                 </td>
@@ -480,7 +490,7 @@ export default {
         quantity: 1,
         unit_price: 0,
         discount: 0,
-        apply_tax: true
+        apply_tax: false
       },
       showPrintModal: false,
       showAssemblyModal: false,
@@ -533,6 +543,11 @@ export default {
     },
     currentCompany() {
       return this.$store.getters['company/getCompany'] || {}
+    },
+    // ponytail: régimen SIMPLE/NO_RESPONSABLE = no responsable de IVA (DIAN). Evita divergencia factura↔asiento.
+    isIvaResponsible() {
+      const r = (this.currentCompany.regimen || 'COMUN').toUpperCase()
+      return !['SIMPLE', 'NO_RESPONSABLE'].includes(r)
     },
     companyId() {
       return this.currentCompany.id || 1
@@ -660,7 +675,8 @@ export default {
           quantity: this.newItem.quantity || 1,
           unit_price: unitPrice,
           discount: this.newItem.discount || 0,
-          tax_rate: this.newItem.apply_tax ? 19 : 0,
+          tax_rate: (this.newItem.apply_tax && this.isIvaResponsible) ? 19 : 0,
+          apply_tax: this.newItem.apply_tax && this.isIvaResponsible,
           serial_number: this.newItem.serial_number || null
         })
 
@@ -671,17 +687,22 @@ export default {
         quantity: 1,
         unit_price: 0,
         discount: 0,
-        apply_tax: true
+        apply_tax: false
       }
     },
     onAssemblyConfirm(assembledItems) {
       // Add all items generated from the assembly modal to the invoice
       assembledItems.forEach(item => {
+        item.apply_tax = !!item.tax_rate && item.tax_rate > 0 && this.isIvaResponsible
+        if (!this.isIvaResponsible) item.tax_rate = 0
         this.form.items.push(item);
       });
     },
     removeItem(idx) {
       this.form.items.splice(idx, 1)
+    },
+    onItemTaxToggle(item) {
+      item.tax_rate = (item.apply_tax && this.isIvaResponsible) ? 19 : 0
     },
     closeForm() {
       this.showForm = false;
@@ -927,13 +948,17 @@ export default {
             return !(Number(item.unit_cost) === 0 && !item.product_id);
           })
           .map(item => {
+            const tr = Number(item.tax_rate) || 0
             return {
               product_id: item.product_id,
               description: item.description,
               quantity: item.quantity,
               unit_price: Number(item.unit_cost),
               discount: Number(item.discount) || 0,
-              tax_rate: 19 // Default tax rate for Colombian invoices
+              // ponytail: respetar tax_rate guardado en la reparación (0). IVA opcional vía checkbox en el detalle.
+              tax_rate: tr,
+              apply_tax: false,
+              serial_number: item.serial_number || null
             };
           });
         
