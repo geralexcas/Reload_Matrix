@@ -44,7 +44,10 @@ def create_repair_order(
         raise HTTPException(status_code=404, detail="Company not found")
 
     service = repair_service.RepairService(db)
-    result = service.create_repair_order(repair_order, company_id)
+    try:
+        result = service.create_repair_order(repair_order, company_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     db.commit()
     return result
 
@@ -78,7 +81,10 @@ def create_repair_order_simple(
         raise HTTPException(status_code=404, detail="Company not found")
 
     service = repair_service.RepairService(db)
-    result = service.create_repair_order_simple(repair_order, company_id)
+    try:
+        result = service.create_repair_order_simple(repair_order, company_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     db.commit()
     return result
 
@@ -108,7 +114,10 @@ def create_repair_order_with_items(
         raise HTTPException(status_code=404, detail="Company not found")
 
     service = repair_service.RepairService(db)
-    result = service.create_repair_order_with_items(repair_order_with_items, company_id)
+    try:
+        result = service.create_repair_order_with_items(repair_order_with_items, company_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     db.commit()
     return result
 

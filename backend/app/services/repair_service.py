@@ -99,6 +99,22 @@ class RepairService:
 
         return formatted_number
 
+    def _get_partner_or_fail(self, partner_id: int, company_id: int):
+        """Valida que el partner exista y pertenezca a la empresa."""
+        partner = (
+            self.db.query(partner_model.Partner)
+            .filter(
+                partner_model.Partner.id == partner_id,
+                partner_model.Partner.company_id == company_id,
+            )
+            .first()
+        )
+        if not partner:
+            raise ValueError(
+                "El cliente no fue encontrado o no pertenece a esta empresa"
+            )
+        return partner
+
     # Technician methods
     def create_technician(
         self, technician: rep_schema.TechnicianCreate, company_id: int, commit: bool = False
@@ -192,6 +208,7 @@ class RepairService:
     def create_repair_order(
         self, repair_order: rep_schema.RepairOrderCreate, company_id: int, commit: bool = False
     ) -> RepairOrder:
+        self._get_partner_or_fail(repair_order.partner_id, company_id)
         ro_data = repair_order.model_dump()
         if not ro_data.get("order_number") or ro_data["order_number"].startswith("REP-17"):
             ro_data["order_number"] = self.generate_repair_number(company_id)
@@ -207,6 +224,7 @@ class RepairService:
     def create_repair_order_simple(
         self, repair_order: rep_schema.RepairOrderSimpleCreate, company_id: int, commit: bool = False
     ) -> RepairOrder:
+        self._get_partner_or_fail(repair_order.partner_id, company_id)
         order_number = repair_order.order_number
         if not order_number or order_number.startswith("REP-17"):
             order_number = self.generate_repair_number(company_id)
@@ -258,6 +276,9 @@ class RepairService:
         company_id: int,
         commit: bool = False,
     ) -> RepairOrder:
+        self._get_partner_or_fail(
+            repair_order_with_items.partner_id, company_id
+        )
         order_number = repair_order_with_items.order_number
         if not order_number or order_number.startswith("REP-17"):
             order_number = self.generate_repair_number(company_id)

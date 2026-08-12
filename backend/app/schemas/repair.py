@@ -94,9 +94,9 @@ class RepairOrderBase(BaseModel):
     order_number: Optional[str] = Field(None, max_length=50)
     partner_id: int
     issue_date: datetime
-    expected_completion_date: Optional[datetime] = None
-    completion_date: Optional[datetime] = None
-    description: str = Field(..., max_length=500)
+    expected_delivery_date: Optional[datetime] = None
+    actual_delivery_date: Optional[datetime] = None
+    problem_description: str = Field(..., max_length=1000)
     status: str = Field(
         default="RECEIVED"
     )  # RECEIVED, IN_REPAIR, WAITING_PARTS, COMPLETED, DELIVERED, CANCELLED
@@ -104,7 +104,8 @@ class RepairOrderBase(BaseModel):
     # Para facturación electrónica en Colombia
     cufe: Optional[str] = Field(None, max_length=100)
     xml_ubl: Optional[str] = None
-    dian_response: Optional[str] = None
+    estado_dian: Optional[str] = Field(None)  # BORRADOR, ENVIADO, ACEPTADO, RECHAZADO
+    motivo_rechazo: Optional[str] = None
     technician_id: Optional[int] = None  # ID del técnico asignado
 
     @field_validator("status")
