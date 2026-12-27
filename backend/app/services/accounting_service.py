@@ -2480,7 +2480,8 @@ class AccountingService:
                 payment_account = accounts_receivable # Fallback
                 
                 if payment_account_id:
-                    from app.models.sql.treasury import BankAccount, CashAccount
+                    from app.models.sql.accounting.bank_account import BankAccount
+                    from app.models.sql.accounting.cash_account import CashAccount
                     treasury_acc = None
                     if payment_method == "CASH":
                         treasury_acc = self.db.query(CashAccount).filter_by(id=payment_account_id, company_id=company_id).first()

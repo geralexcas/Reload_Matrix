@@ -365,16 +365,15 @@ class RepairService:
         )
 
     def get_repair_order_by_id(
-        self, repair_order_id: int, company_id: int
+        self, repair_order_id: int, company_id: int, *, bloquear: bool = False
     ) -> Optional[RepairOrder]:
-        return (
-            self.db.query(RepairOrder)
-            .filter(
-                RepairOrder.id == repair_order_id,
-                RepairOrder.company_id == company_id,
-            )
-            .first()
+        consulta = self.db.query(RepairOrder).filter(
+            RepairOrder.id == repair_order_id,
+            RepairOrder.company_id == company_id,
         )
+        if bloquear:
+            consulta = consulta.populate_existing().with_for_update()
+        return consulta.first()
 
     def get_repair_order_with_items(
         self, repair_order_id: int, company_id: int
@@ -585,7 +584,8 @@ class RepairService:
         """
         Automatically generate an invoice from a completed repair order
         """
-        db_ro = self.get_repair_order_by_id(repair_order_id, company_id)
+        # La factura vinculada se comprueba después de obtener el bloqueo.
+        db_ro = self.get_repair_order_by_id(repair_order_id, company_id, bloquear=True)
         if not db_ro:
             return None
 
@@ -751,7 +751,8 @@ class RepairService:
                 description=f"Cobro reparación {invoice_number}",
                 reference=payment_data.reference or f"Pago Fra. {invoice_number}",
                 company_id=company_id,
-                skip_journal_entry=True
+                skip_journal_entry=True,
+                commit=False,
             )
 
         if commit:
