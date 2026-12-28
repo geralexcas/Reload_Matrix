@@ -6,9 +6,15 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-# Database URL from environment variable
-SQLALCHEMY_DATABASE_URL = os.getenv(
-    "DATABASE_URL", "postgresql://user:password@db:5432/business_db"
+def url_para_sqlalchemy(url: str) -> str:
+    """Selecciona el controlador instalado solo para URLs PostgreSQL sin dialecto explícito."""
+    if url.startswith("postgresql://"):
+        return url.replace("postgresql://", "postgresql+psycopg2://", 1)
+    return url
+
+
+SQLALCHEMY_DATABASE_URL = url_para_sqlalchemy(
+    os.getenv("DATABASE_URL", "postgresql://user:password@db:5432/business_db")
 )
 
 # Configure engine with connection pooling for production stability
