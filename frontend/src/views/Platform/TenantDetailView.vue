@@ -59,6 +59,19 @@
             <input type="text" v-model="editForm.resolucion_facturacion" />
           </div>
         </div>
+        <div class="form-group periodo-prueba">
+          <label for="estado-prueba-empresa">Período de prueba</label>
+          <p class="estado-prueba">Estado actual: <strong>{{ estadoPeriodoPrueba }}</strong></p>
+          <select id="estado-prueba-empresa" v-model="editForm.is_trial" aria-describedby="ayuda-periodo-prueba">
+            <option :value="null" disabled>Seleccione un estado</option>
+            <option :value="true">En prueba</option>
+            <option :value="false">Fuera de prueba</option>
+          </select>
+          <p id="ayuda-periodo-prueba">
+            La prueba dura 60 días desde la creación. Para dar acceso sin vencimiento de prueba,
+            selecciona «Fuera de prueba» y guarda. Si la empresa está inactiva, usa también «Activar».
+          </p>
+        </div>
         <div class="form-actions">
           <button type="submit" class="btn btn-primary" :disabled="saving">
             {{ saving ? 'Guardando...' : 'Guardar Cambios' }}
@@ -67,8 +80,8 @@
             {{ tenant.is_active ? 'Desactivar' : 'Activar' }}
           </button>
         </div>
-        <div v-if="saveError" class="error-message">{{ saveError }}</div>
-        <div v-if="saveSuccess" class="success-message">Cambios guardados</div>
+        <div v-if="saveError" class="error-message" role="alert">{{ saveError }}</div>
+        <div v-if="saveSuccess" class="success-message" role="status">Cambios guardados</div>
       </form>
 
       <!-- Users section -->
@@ -174,6 +187,8 @@
 </template>
 
 <script>
+import { estadoPrueba } from '@/utils/periodoPrueba'
+
 export default {
   name: 'TenantDetailView',
   data() {
@@ -191,7 +206,8 @@ export default {
         phone: '',
         email: '',
         fecha_inicio_actividades: '',
-        resolucion_facturacion: ''
+        resolucion_facturacion: '',
+        is_trial: null
       },
       showCreateUser: false,
       createForm: {
@@ -212,6 +228,9 @@ export default {
     },
     tenant() {
       return this.$store.getters['admin/getCurrentTenant']
+    },
+    estadoPeriodoPrueba() {
+      return estadoPrueba(this.tenant)
     },
     users() {
       return this.$store.getters['admin/getUsers'] || []
@@ -249,6 +268,7 @@ export default {
         this.editForm.email = this.tenant.email || ''
         this.editForm.fecha_inicio_actividades = this.tenant.fecha_inicio_actividades
         this.editForm.resolucion_facturacion = this.tenant.resolucion_facturacion || ''
+        this.editForm.is_trial = this.tenant.is_trial ?? null
       }
     },
     async saveTenant() {
@@ -256,10 +276,12 @@ export default {
       this.saveError = null
       this.saveSuccess = false
       try {
-        await this.$store.dispatch('admin/updateTenant', {
-          tenantId: this.tenantId,
-          tenantData: { ...this.editForm }
-        })
+        const { is_trial: enPrueba, ...campos } = this.editForm
+        const tenantData = { ...campos, nit: this.tenant.nit, dv: this.tenant.dv }
+        if (enPrueba !== null && enPrueba !== this.tenant.is_trial) {
+          tenantData.is_trial = enPrueba
+        }
+        await this.$store.dispatch('admin/updateTenant', { tenantId: this.tenantId, tenantData })
         this.saveSuccess = true
         setTimeout(() => { this.saveSuccess = false }, 2000)
       } catch (err) {
@@ -395,6 +417,15 @@ export default {
 }
 .form-group {
   margin-bottom: 15px;
+}
+.periodo-prueba {
+  padding: 12px;
+  border-radius: 6px;
+  background: #f1f5f9;
+  color: #334155;
+}
+.periodo-prueba p {
+  margin: 8px 0;
 }
 .form-group label {
   display: block;
