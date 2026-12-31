@@ -66,20 +66,15 @@ def test_dos_solicitudes_de_taller_registran_un_solo_cobro():
     barrera = Barrier(2, timeout=10)
     conexiones = set()
 
-    def sincronizar(conexion, sentencia, *, antes):
-        consulta = " ".join(sentencia.lower().split())
-        if consulta.startswith("select") and " from repair_orders where " in consulta:
-            # Una lectura bloqueante se sincroniza antes para permitir que una
-            # solicitud entre primero. Sin bloqueo, ambas leen antes de avanzar.
-            if antes == (" for update" in consulta):
-                conexiones.add(conexion.connection.driver_connection.get_backend_pid())
-                barrera.wait()
-
     def antes_de_leer(conexion, cursor, sentencia, parametros, contexto, multiples):
-        sincronizar(conexion, sentencia, antes=True)
-
-    def despues_de_leer(conexion, cursor, sentencia, parametros, contexto, multiples):
-        sincronizar(conexion, sentencia, antes=False)
+        consulta = " ".join(sentencia.lower().split())
+        # El servicio bloquea primero la empresa. Sincronizar después de ese
+        # bloqueo impediría que la segunda solicitud llegara a la barrera.
+        if consulta.startswith("select") and " from companies where " in consulta and " for update" in consulta:
+            pid = conexion.connection.driver_connection.get_backend_pid()
+            if pid not in conexiones:
+                conexiones.add(pid)
+                barrera.wait()
 
     async def cobrar():
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://prueba.local") as cliente_http:
@@ -96,11 +91,9 @@ def test_dos_solicitudes_de_taller_registran_un_solo_cobro():
             return await asyncio.wait_for(asyncio.gather(solicitud(), solicitud()), timeout=25)
 
     event.listen(engine, "before_cursor_execute", antes_de_leer)
-    event.listen(engine, "after_cursor_execute", despues_de_leer)
     try:
         respuestas = asyncio.run(cobrar())
     finally:
-        event.remove(engine, "after_cursor_execute", despues_de_leer)
         event.remove(engine, "before_cursor_execute", antes_de_leer)
 
     assert len(conexiones) == 2
@@ -110,16 +103,18 @@ def test_dos_solicitudes_de_taller_registran_un_solo_cobro():
             SELECT id, total_amount, status FROM invoices
             WHERE company_id = :empresa AND id > :ultima_factura
         """), datos).all()
+        vinculada = conexion.scalar(text("SELECT invoice_id FROM repair_orders WHERE id = :orden"), datos)
+        datos["referencia_pago"] = f"PAY-{vinculada}-%"
         pagos = conexion.scalars(text("""
             SELECT amount FROM treasury_transactions
-            WHERE company_id = :empresa AND cash_account_id = :caja AND reference = :referencia
+            WHERE company_id = :empresa AND cash_account_id = :caja
+              AND reference LIKE :referencia_pago
         """), datos).all()
         salidas = conexion.scalars(text("""
             SELECT quantity FROM inventory_movements WHERE company_id = :empresa
               AND product_id = :repuesto AND id > :ultima_salida
               AND lower(movement_type::text) = 'deduct'
         """), datos).all()
-        vinculada = conexion.scalar(text("SELECT invoice_id FROM repair_orders WHERE id = :orden"), datos)
         saldo_final = conexion.scalar(text("SELECT current_balance FROM cash_accounts WHERE id = :caja"), datos)
         stock_final = conexion.scalar(text("SELECT stock_level FROM products WHERE id = :repuesto"), datos)
 

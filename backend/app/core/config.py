@@ -33,7 +33,6 @@ class Settings(BaseSettings):
     # (no-superuser) y RLS filtra pg_dump a 0 filas tenant — el backup debe
     # usar un rol con BYPASSRLS (el superuser POSTGRES_USER o un rol dedicado).
     BACKUP_DATABASE_URL: str = ""
-    EVOCOMPUTO_ARCHIVO_URL: str = ""  # Conexión local de solo lectura al archivo de taller.
 
     # DIAN
     DIAN_ENVIRONMENT: str = "test"

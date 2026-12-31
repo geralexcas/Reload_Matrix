@@ -2,53 +2,41 @@ from datetime import date, datetime, timezone
 
 import pytest
 
-from app.core.config import settings
 from app.models.sql.atencion_historica import AtencionHistorica
 from app.models.sql.fiscal_period import FiscalPeriod
+from app.models.sql.company import Company
+from app.models.sql.repair import RepairOrder, RepairItem
+from app.services.archivo_empresa import archivar_empresa
 from app.services import atenciones_historicas as servicio
 
 
 @pytest.fixture
 def archivo(monkeypatch, db_session, test_company):
-    monkeypatch.setattr(settings, "EVOCOMPUTO_ARCHIVO_URL", "postgresql://localhost/evocomputo_2026")
     monkeypatch.setattr(servicio, "hoy_bogota", lambda: date(2027, 1, 10))
     inicio = datetime(2027, 1, 1, 5, tzinfo=timezone.utc)
     fin = datetime(2028, 1, 1, 4, 59, 59, tzinfo=timezone.utc)
     periodo = FiscalPeriod(company_id=test_company.id, start_date=inicio, end_date=fin, is_closed=False)
-    db_session.add(periodo)
+    anterior = Company(name="Evocomputo", nit="900222333", dv="7", legal_representative="Prueba",
+                       fecha_inicio_actividades=date(2024, 1, 1), is_active=True)
+    db_session.add_all([periodo, anterior])
+    db_session.flush()
+    orden = RepairOrder(id=41, company_id=anterior.id, order_number="REP-0041", status="RECEIVED",
+                        issue_date=datetime(2026, 12, 15, tzinfo=timezone.utc))
+    db_session.add(orden)
+    db_session.flush()
+    db_session.add_all([
+        RepairItem(id=2, repair_order_id=41, description="Computador", serial_number="S02"),
+        RepairItem(id=9, repair_order_id=41, description="Pantalla", serial_number="S09"),
+    ])
     db_session.commit()
-    orden = {
-        "id": 41, "numero": "REP-0041", "cliente": "Cliente de prueba",
-        "recepcion": datetime(2026, 12, 15, tzinfo=timezone.utc),
-        "estado": "RECEIVED", "entrega_real": None, "garantia_aplicada": False,
-    }
-    equipos = [
-        {"id": 2, "descripcion": "Computador", "serie": "S02"},
-        {"id": 9, "descripcion": "Pantalla", "serie": "S09"},
-    ]
-    consultas = []
-
-    def consulta(sentencia, valores=()):
-        consultas.append(sentencia)
-        assert sentencia.strip().startswith("SELECT")
-        if "empresa_archivada" in sentencia:
-            return [{"ok": 1}] if valores == (test_company.nit, test_company.dv) else []
-        if "FROM ordenes o" in sentencia:
-            return [{**orden, "equipos": [2, 9], "series": "S02, S09"}]
-        if "FROM ordenes WHERE" in sentencia:
-            return [orden.copy()] if valores == (41,) else []
-        if "FROM equipos WHERE orden_id" in sentencia:
-            return [e.copy() for e in equipos]
-        if "FROM garantias" in sentencia:
-            return []
-        raise AssertionError("Consulta de archivo no esperada")
-
-    monkeypatch.setattr(servicio, "consulta_archivo", consulta)
-    return periodo, orden, consultas
+    archivar_empresa(db_session, anterior.id, anterior.nit, 2026, "Operador", "Corte de prueba")
+    test_company.nit, test_company.dv = "900222333", "7"
+    db_session.commit()
+    return periodo, orden
 
 
 def test_atenciones_preservan_orden_y_custodia_por_equipo(client, auth_headers, test_company, archivo):
-    _, orden, consultas = archivo
+    _, orden = archivo
     parametros = {"company_id": test_company.id}
     base = "/api/v1/taller-historico/ordenes"
     ruta = f"{base}/41/atenciones"
@@ -70,17 +58,17 @@ def test_atenciones_preservan_orden_y_custodia_por_equipo(client, auth_headers, 
     caso = client.get(f"{base}/41", headers=auth_headers, params=parametros).json()
     assert caso["pendientes"] == [9]
     assert {e["tipo"] for e in caso["atenciones"]} == {"entrega", "garantia", "reclamacion"}
-    assert caso["orden"]["estado"] == orden["estado"] == "RECEIVED"
+    assert caso["orden"]["estado"] == orden.status == "RECEIVED"
+    assert orden.actual_delivery_date is None
     assert registrar("entrega", equipo=9).status_code == 201
     lista = client.get(base, headers=auth_headers, params={**parametros, "pendientes": True})
     assert lista.json() == {"ordenes": [], "total": 0}
-    assert len(consultas) > 0 and all(q.strip().startswith("SELECT") for q in consultas)
 
 
 def test_atenciones_rechazan_periodo_y_otra_empresa(
     client, auth_headers, db_session, test_company, test_company_b, archivo,
 ):
-    periodo, _, _ = archivo
+    periodo, _ = archivo
     parametros = {"company_id": test_company.id}
     base = "/api/v1/taller-historico/ordenes"
     ruta = f"{base}/41/atenciones"
@@ -101,8 +89,7 @@ def test_atenciones_rechazan_periodo_y_otra_empresa(
     assert db_session.query(AtencionHistorica).count() == 0
 
 
-def test_archivo_no_configurado(client, auth_headers, test_company, monkeypatch):
-    monkeypatch.setattr(settings, "EVOCOMPUTO_ARCHIVO_URL", "")
+def test_empresa_sin_archivo(client, auth_headers, test_company):
     ruta = "/api/v1/taller-historico"
     params = {"company_id": test_company.id}
     assert client.get(f"{ruta}/disponibilidad", headers=auth_headers, params=params).json() == {"disponible": False}

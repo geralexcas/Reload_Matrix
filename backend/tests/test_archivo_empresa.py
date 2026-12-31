@@ -18,7 +18,7 @@ def preparar_empresa(db, nombre, nit):
     return empresa
 
 
-def test_archivo_libera_nit_y_conserva_recepciones_aisladas(db_session, monkeypatch):
+def test_archivo_libera_nit_y_conserva_recepciones_aisladas(db_session):
     db = db_session
     anterior = preparar_empresa(db, "Evocomputo", "900222333")
     otra = preparar_empresa(db, "Otro negocio", "900444555")
@@ -37,7 +37,6 @@ def test_archivo_libera_nit_y_conserva_recepciones_aisladas(db_session, monkeypa
     assert anterior.nit is None and not anterior.is_active
     assert db.get(CompanyArchive, anterior_id).nit_original == "900222333"
     nueva = preparar_empresa(db, "Evocomputo 2027", "900222333")
-    monkeypatch.setattr(historico.settings, "EVOCOMPUTO_ARCHIVO_URL", "")
     token = current_tenant_id.set(nueva.id)
     try:
         assert historico.validar_archivo(db, nueva)

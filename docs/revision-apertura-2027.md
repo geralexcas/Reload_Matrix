@@ -4,7 +4,7 @@
 
 ## Qué se pudo preparar ahora
 
-- La base local `evocomputo_2027` tiene un período abierto para 2027 y el plan de cuentas. Se verificó en solo lectura que sigue sin productos, movimientos de inventario, cajas, cuentas bancarias, transacciones de tesorería ni asientos.
+- En el ensayo local anterior se verificó una apertura técnica sin productos, movimientos de inventario, cajas, cuentas bancarias, transacciones de tesorería ni asientos. El flujo actual utiliza una sola base con empresas separadas por su identificador interno.
 - Se compararon los auxiliares con el mayor en una restauración desechable del respaldo autorizado del 30 de diciembre de 2026. La revisión se limitó a Evocomputo. La copia es anterior al corte de cierre.
 - La hoja privada de revisión separa las cifras del respaldo, los saldos confirmados, las diferencias y las referencias a soportes. Se guarda fuera del repositorio junto a los respaldos autorizados.
 

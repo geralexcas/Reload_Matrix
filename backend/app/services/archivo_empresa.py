@@ -7,7 +7,6 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.tenant_context import current_tenant_id
 from app.models.sql.repair import RepairOrder
-
 from app.models.sql.company import Company
 from app.models.sql.company_archive import CompanyArchive
 
@@ -44,10 +43,6 @@ def archivar_empresa(db, empresa_id, nit_esperado, anio, responsable, motivo):
         db.rollback()
         raise ValueError("Ya existe un archivo para ese NIT y año") from None
     return archivo
-
-
-def empresa_archivada(db, empresa_id):
-    return db.get(CompanyArchive, empresa_id) is not None
 
 
 def buscar_archivo(db, empresa):

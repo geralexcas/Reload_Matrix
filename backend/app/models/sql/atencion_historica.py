@@ -1,4 +1,4 @@
-"""Atenciones de 2027 vinculadas a un archivo externo de solo lectura."""
+"""Atenciones de 2027 vinculadas a recepciones de la empresa archivada."""
 
 import sqlalchemy as sa
 

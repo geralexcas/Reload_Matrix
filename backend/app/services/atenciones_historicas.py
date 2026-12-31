@@ -1,23 +1,14 @@
 """Consulta la orden original y registra las atenciones en la base operativa."""
 
 from collections import defaultdict
-from contextlib import closing
 from datetime import date, datetime, timezone
-from urllib.parse import urlparse
 
-import psycopg2
-from psycopg2.extras import RealDictCursor
 from sqlalchemy.exc import IntegrityError
 
-from app.core.config import settings
 from app.services.recepciones_archivadas import origen_local, leer_ordenes, leer_expediente
 from app.models.sql.atencion_historica import AtencionHistorica
 from app.services.accounting_integrity import require_period
 from app.services.fiscal_rules import local_day
-
-
-class ArchivoNoDisponible(Exception):
-    pass
 
 
 class OrdenSinEntregaPendiente(Exception):
@@ -28,34 +19,8 @@ def hoy_bogota():
     return local_day(datetime.now(timezone.utc))
 
 
-def consulta_archivo(sentencia, valores=()):
-    url = settings.EVOCOMPUTO_ARCHIVO_URL
-    destino = urlparse(url)
-    if (destino.scheme != "postgresql" or destino.hostname not in ("127.0.0.1", "::1", "localhost")
-            or destino.path != "/evocomputo_2026"):
-        raise ArchivoNoDisponible
-    try:
-        with closing(psycopg2.connect(url, connect_timeout=3)) as conexion:
-            conexion.set_session(readonly=True)
-            with conexion.cursor(cursor_factory=RealDictCursor) as cursor:
-                cursor.execute(sentencia, valores)
-                return cursor.fetchall()
-    except psycopg2.Error:
-        raise ArchivoNoDisponible from None
-
-
 def validar_archivo(db, empresa):
-    if origen_local(db, empresa.id):
-        return True
-    if not settings.EVOCOMPUTO_ARCHIVO_URL:
-        return False
-    conexion = db.get_bind()
-    if conexion.dialect.name == "postgresql" and conexion.engine.url.database != "evocomputo_2027":
-        return False
-    return bool(consulta_archivo(
-        "SELECT 1 FROM empresa_archivada WHERE nit = %s AND dv = %s",
-        (empresa.nit, empresa.dv),
-    ))
+    return origen_local(db, empresa.id) is not None
 
 
 def ids_pendientes(orden, equipos, entregas):
@@ -65,25 +30,14 @@ def ids_pendientes(orden, equipos, entregas):
 
 
 def listar(db, cid, buscar, solo_pendientes, pagina, limite):
-    patron = "%" + buscar.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
     origen = origen_local(db, cid)
-    if origen:
-        texto = buscar.casefold()
-        ordenes = [
-            o for o in leer_ordenes(db, origen)
-            if not texto or any(texto in (o[k] or "").casefold() for k in ("numero", "cliente", "series"))
-        ]
-    else:
-        ordenes = consulta_archivo("""
-            SELECT o.id, o.numero, o.cliente, o.recepcion, o.estado, o.entrega_real,
-                   (SELECT array_agg(e.id ORDER BY e.id) FROM equipos e WHERE e.orden_id = o.id) equipos,
-                   (SELECT string_agg(e.serie, ', ' ORDER BY e.id) FROM equipos e WHERE e.orden_id = o.id) series
-            FROM ordenes o
-            WHERE o.numero ILIKE %(patron)s ESCAPE '!'
-               OR coalesce(o.cliente, '') ILIKE %(patron)s ESCAPE '!'
-               OR EXISTS (SELECT 1 FROM equipos e WHERE e.orden_id = o.id AND e.serie ILIKE %(patron)s ESCAPE '!')
-            ORDER BY o.recepcion DESC, o.id DESC
-        """, {"patron": patron})
+    if origen is None:
+        return {"ordenes": [], "total": 0}
+    texto = buscar.casefold()
+    ordenes = [
+        o for o in leer_ordenes(db, origen)
+        if not texto or any(texto in (o[k] or "").casefold() for k in ("numero", "cliente", "series"))
+    ]
     entregas = defaultdict(set)
     if ordenes:
         for oid, eid in db.query(
@@ -104,27 +58,12 @@ def listar(db, cid, buscar, solo_pendientes, pagina, limite):
 
 def expediente(db, cid, oid):
     origen = origen_local(db, cid)
-    if origen:
-        datos = leer_expediente(db, origen, oid)
-        if datos is None:
-            return None
-        orden, equipos, garantias = datos["orden"], datos["equipos"], datos["garantias"]
-    else:
-        ordenes = consulta_archivo("""
-            SELECT id, numero, cliente, recepcion, estado, entrega_real, garantia_aplicada
-            FROM ordenes WHERE id = %s
-        """, (oid,))
-        if not ordenes:
-            return None
-        orden = ordenes[0]
-        equipos = consulta_archivo("""
-            SELECT id, descripcion, serie, modelo, marca, garantia_estado
-            FROM equipos WHERE orden_id = %s ORDER BY id
-        """, (oid,))
-        garantias = consulta_archivo("""
-            SELECT tipo, inicio, fin, estado, descripcion, reclamacion
-            FROM garantias WHERE orden_id = %s ORDER BY inicio, id
-        """, (oid,))
+    if origen is None:
+        return None
+    datos = leer_expediente(db, origen, oid)
+    if datos is None:
+        return None
+    orden, equipos, garantias = datos["orden"], datos["equipos"], datos["garantias"]
     atenciones = db.query(AtencionHistorica).filter_by(company_id=cid, orden_original_id=oid).order_by(
         AtencionHistorica.fecha.desc(), AtencionHistorica.id.desc(),
     ).all()

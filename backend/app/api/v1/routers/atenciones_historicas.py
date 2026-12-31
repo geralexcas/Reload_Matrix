@@ -9,22 +9,15 @@ from app.services import atenciones_historicas as servicio
 router = APIRouter()
 
 
-def verificar_archivo(db, empresa):
-    try:
-        return servicio.validar_archivo(db, empresa)
-    except servicio.ArchivoNoDisponible:
-        raise HTTPException(503, "El archivo de órdenes 2026 no está disponible") from None
-
-
 def empresa_con_archivo(empresa=Depends(verify_company_membership), db: Session = Depends(get_db)):
-    if not verificar_archivo(db, empresa):
+    if not servicio.validar_archivo(db, empresa):
         raise HTTPException(404, "El archivo 2026 no está habilitado para esta empresa")
     return empresa
 
 
 @router.get("/disponibilidad", dependencies=[Depends(require_permission("repair", "read"))])
 def disponibilidad(empresa=Depends(verify_company_membership), db: Session = Depends(get_db)):
-    return {"disponible": verificar_archivo(db, empresa)}
+    return {"disponible": servicio.validar_archivo(db, empresa)}
 
 
 @router.get("/ordenes", dependencies=[Depends(require_permission("repair", "read"))])
@@ -33,18 +26,12 @@ def ordenes(
     pagina: int = Query(1, ge=1, le=10000), limite: int = Query(25, ge=1, le=100),
     empresa=Depends(empresa_con_archivo), db: Session = Depends(get_db),
 ):
-    try:
-        return servicio.listar(db, empresa.id, buscar.strip(), pendientes, pagina, limite)
-    except servicio.ArchivoNoDisponible:
-        raise HTTPException(503, "El archivo de órdenes 2026 no está disponible") from None
+    return servicio.listar(db, empresa.id, buscar.strip(), pendientes, pagina, limite)
 
 
 @router.get("/ordenes/{orden_id}", dependencies=[Depends(require_permission("repair", "read"))])
 def detalle(orden_id: int, empresa=Depends(empresa_con_archivo), db: Session = Depends(get_db)):
-    try:
-        resultado = servicio.expediente(db, empresa.id, orden_id)
-    except servicio.ArchivoNoDisponible:
-        raise HTTPException(503, "El archivo de órdenes 2026 no está disponible") from None
+    resultado = servicio.expediente(db, empresa.id, orden_id)
     if resultado is None:
         raise HTTPException(404, "Orden original inexistente")
     resultado["atenciones"] = [
@@ -64,7 +51,5 @@ def registrar(
         raise HTTPException(404, "Orden original inexistente") from None
     except servicio.OrdenSinEntregaPendiente:
         raise HTTPException(409, "El equipo no tiene una entrega pendiente") from None
-    except servicio.ArchivoNoDisponible:
-        raise HTTPException(503, "El archivo de órdenes 2026 no está disponible") from None
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
