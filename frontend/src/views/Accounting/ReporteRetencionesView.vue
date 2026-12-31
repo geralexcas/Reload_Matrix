@@ -1,159 +1,53 @@
 <template>
-  <div class="reporte-retenciones-container">
-    <div class="page-header">
-      <h2>Reporte de Retenciones</h2>
-      <div class="page-actions">
-        <button @click="exportCSV" class="btn btn-secondary" :disabled="loading">
-          <i class="fas fa-file-csv"></i> Exportar
-        </button>
-        <button @click="loadReporte" class="btn btn-primary" :disabled="loading">
-          <i class="fas fa-sync-alt"></i> Generar
-        </button>
-      </div>
-    </div>
-
+  <section class="reporte-retenciones-container">
+    <h2>Auxiliar de retenciones</h2>
     <div class="filters-bar">
-      <div class="filter-group">
-        <label>Desde</label>
-        <input type="date" v-model="dateFrom" @change="loadReporte" />
-      </div>
-      <div class="filter-group">
-        <label>Hasta</label>
-        <input type="date" v-model="dateTo" @change="loadReporte" />
-      </div>
+      <label>Desde <input type="date" v-model="desde" /></label>
+      <label>Hasta <input type="date" v-model="hasta" /></label>
+      <button class="btn btn-primary" :disabled="loading" @click="load">Consultar</button>
     </div>
-
-    <div v-if="loading" class="loading-state">
-      <div class="spinner"></div>
-      <p>Generando reporte de retenciones...</p>
-    </div>
-
-    <div v-if="error && !loading" class="alert alert-danger">{{ error }}</div>
-
-    <div v-if="!loading && data" class="report-content">
-      <div class="company-header">
-        <h3>{{ data.company_name }}</h3>
-        <p>NIT: {{ data.company_nit }}</p>
-        <p>Período: {{ formatDateRange(data.date_from, data.date_to) }}</p>
-      </div>
-
-      <div class="table-responsive">
-        <table class="retenciones-table">
-          <thead>
-            <tr>
-              <th>Fecha</th>
-              <th>N° Factura</th>
-              <th>Tipo</th>
-              <th>NIT</th>
-              <th>Nombre / Razón Social</th>
-              <th>Concepto</th>
-              <th class="text-right">Base</th>
-              <th class="text-right">Tarifa</th>
-              <th class="text-right">Valor Retención</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="entry in data.entries" :key="entry.invoice_id + '-' + entry.concept">
-              <td>{{ formatDate(entry.invoice_date) }}</td>
-              <td><strong>{{ entry.invoice_number }}</strong></td>
-              <td>
-                <span class="type-badge" :class="entry.invoice_type === 'VENTA' ? 'badge-sale' : 'badge-purchase'">
-                  {{ entry.invoice_type === 'VENTA' ? 'Venta' : 'Compra' }}
-                </span>
-              </td>
-              <td>{{ entry.partner_nit || 'N/A' }}</td>
-              <td>{{ entry.partner_name }}</td>
-              <td>{{ entry.concept }}</td>
-              <td class="text-right">{{ formatCurrency(entry.base_retencion) }}</td>
-              <td class="text-right">{{ (Number(entry.tarifa) * 100).toFixed(1) }}%</td>
-              <td class="text-right"><strong>{{ formatCurrency(entry.valor_retencion) }}</strong></td>
-            </tr>
-          </tbody>
-          <tfoot>
-            <tr class="totals-row">
-              <td colspan="8"><strong>TOTALES ({{ data.totals.num_retenciones }} retenciones)</strong></td>
-              <td class="text-right"><strong>{{ formatCurrency(data.totals.total_retenciones) }}</strong></td>
-            </tr>
-            <tr class="subtotals-row">
-              <td colspan="6"></td>
-              <td colspan="2">Retefuente:</td>
-              <td class="text-right">{{ formatCurrency(data.totals.total_retefuente) }}</td>
-            </tr>
-            <tr class="subtotals-row">
-              <td colspan="6"></td>
-              <td colspan="2">ReteIVA:</td>
-              <td class="text-right">{{ formatCurrency(data.totals.total_reteiva) }}</td>
-            </tr>
-          </tfoot>
-        </table>
-      </div>
-
-      <div v-if="data.entries.length === 0" class="empty-state">
-        <i class="fas fa-receipt"></i>
-        <p>No hay retenciones en el período seleccionado</p>
-      </div>
-    </div>
-  </div>
+    <p v-if="error" role="alert">{{ error }}</p>
+    <template v-if="data">
+      <p role="status">{{ data.status === 'INCOMPLETO' ? 'Información incompleta' : 'Borrador para revisión contable' }}</p>
+      <p v-if="data.incomplete_documents.length">Revisar {{ data.incomplete_documents.join(', ') }}</p>
+      <table v-if="data.entries.length" class="retenciones-table">
+        <thead><tr><th>Fecha</th><th>Documento</th><th>Tercero</th><th>Concepto</th><th>Tipo</th><th>Base</th><th>Importe</th></tr></thead>
+        <tbody><tr v-for="(entry,i) in data.entries" :key="i">
+          <td>{{ entry.date }}</td><td>{{ entry.document }}</td><td>{{ entry.partner }}</td>
+          <td>{{ entry.concept }}</td><td>{{ entry.direction }}</td><td>{{ entry.base }}</td><td>{{ entry.amount }}</td>
+        </tr></tbody>
+      </table>
+      <p v-else>Sin retenciones registradas en el período</p>
+    </template>
+  </section>
 </template>
 
 <script>
 import api from '@/services/api'
-
 export default {
   name: 'ReporteRetencionesView',
-  data() {
-    return { data: null, loading: false, error: null, dateFrom: '', dateTo: '' }
-  },
+  data: () => ({data:null, desde:'', hasta:'', loading:false, error:null}),
+  mounted() { this.load() },
   methods: {
-    async loadReporte() {
+    async load() {
       this.loading = true
       this.error = null
+      this.data = null
       try {
-        const params = { company_id: this.$route.params.companyId || 1 }
-        if (this.dateFrom) params.date_from = this.dateFrom
-        if (this.dateTo) params.date_to = this.dateTo
-        const res = await api.get(`${process.env.VUE_APP_API_URL}/api/v1/accounting/reporte-retenciones/`, { params })
-        this.data = res.data
-      } catch (err) {
-        this.error = err.response?.data?.detail || 'Error al generar reporte'
+        const {data} = await api.get('/api/v1/accounting/reporte-retenciones/', {
+          params: { company_id: this.$store.getters['company/selectedCompanyId'],
+            date_from: this.desde || undefined, date_to: this.hasta || undefined }
+        })
+        this.data = data
+      } catch (error) {
+        this.error = error.response?.data?.detail || 'Error al consultar el auxiliar'
       } finally {
         this.loading = false
       }
-    },
-    formatDate(dateStr) {
-      if (!dateStr) return '-'
-      return new Date(dateStr).toLocaleDateString('es-CO', { year: 'numeric', month: 'short', day: 'numeric' })
-    },
-    formatDateRange(from, to) {
-      if (!from && !to) return 'Todo el período'
-      const f = from ? this.formatDate(from) : 'Inicio'
-      const t = to ? this.formatDate(to) : 'Actual'
-      return `${f} - ${t}`
-    },
-    formatCurrency(value) {
-      return new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(Number(value))
-    },
-    exportCSV() {
-      if (!this.data || !this.data.entries.length) return
-      let csv = 'Fecha,N° Factura,Tipo,NIT,Nombre,Concepto,Base,Tarifa,Valor Retención\n'
-      for (const e of this.data.entries) {
-        csv += `"${this.formatDate(e.invoice_date)}","${e.invoice_number}","${e.invoice_type}","${e.partner_nit || ''}","${e.partner_name}","${e.concept}",${e.base_retencion},${Number(e.tarifa) * 100}%,${e.valor_retencion}\n`
-      }
-      const t = this.data.totals
-      csv += `\nTotales,,,,,,,Retefuente:,${t.total_retefuente}\n`
-      csv += `Totales,,,,,,,ReteIVA:,${t.total_reteiva}\n`
-      csv += `Totales,,,,,,,Total:,${t.total_retenciones}\n`
-      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
-      const link = document.createElement('a')
-      link.href = URL.createObjectURL(blob)
-      link.download = `retenciones_${new Date().toISOString().slice(0, 10)}.csv`
-      link.click()
     }
-  },
-  created() { this.loadReporte() }
+  }
 }
 </script>
-
 <style scoped>
 .reporte-retenciones-container { max-width: 1400px; margin: 0 auto; padding: 20px; }
 .page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 25px; flex-wrap: wrap; gap: 15px; }

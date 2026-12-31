@@ -112,7 +112,7 @@ class InventoryService:
                                 description=f"Pago stock inicial - {db_product.name}",
                                 reference=f"PUR-{db_purchase.id:06d}",
                                 company_id=company_id,
-                                skip_journal_entry=True
+                                skip_journal_entry=True, commit=False
                             )
                 else:
                     # Legacy: No supplier provided, but payment method is NOT credit. 
@@ -139,7 +139,7 @@ class InventoryService:
                                 description=f"Stock inicial - {db_product.name}",
                                 reference=f"SI-{db_product.id:06d}",
                                 company_id=company_id,
-                                skip_journal_entry=True
+                                skip_journal_entry=True, commit=False
                             )
 
             except ValueError as ve:
@@ -285,21 +285,31 @@ class InventoryService:
         return db_product
 
     def delete_product(self, product_id: int, company_id: int, commit: bool = False) -> bool:
-        db_product = self.get_product_by_id(product_id, company_id)
-        if db_product:
-            from sqlalchemy.exc import IntegrityError
-            try:
-                self.db.delete(db_product)
-                if commit:
-                    self.db.commit()
-                return True
-            except IntegrityError:
-                self.db.rollback()
-                db_product.is_active = False
-                if commit:
-                    self.db.commit()
-                raise ValueError("El producto tiene movimientos históricos registrados (facturas, compras o asientos). Por seguridad contable, se ha marcado como INACTIVO en lugar de eliminarse.")
-        return False
+        from app.models.sql.invoicing import InvoiceItem
+        from app.models.sql.purchases import PurchaseItem
+        from app.models.sql.repair import RepairItem
+        from app.models.sql.product_price_history import ProductPriceHistory
+
+        producto = self.db.query(Product).filter(
+            Product.id == product_id, Product.company_id == company_id
+        ).with_for_update().first()
+        if not producto:
+            return False
+
+        # Los soportes y el kardex deben conservar su referencia al producto.
+        referencias = (InventoryMovement, InvoiceItem, PurchaseItem, RepairItem, ProductPriceHistory)
+        tiene_historial = any(
+            self.db.query(modelo).filter(modelo.product_id == product_id).first() is not None
+            for modelo in referencias
+        )
+        if tiene_historial or producto.stock_level:
+            producto.is_active = False
+        else:
+            self.db.delete(producto)
+        self.db.flush()
+        if commit:
+            self.db.commit()
+        return True
 
     def adjust_stock_level(
         self, product_id: int, adjustment: int, company_id: int, commit: bool = False

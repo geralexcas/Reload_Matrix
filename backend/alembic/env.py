@@ -21,7 +21,7 @@ if config.config_file_name is not None:
 from app.models.sql import (
     company, user, partners, inventory, invoicing, repair, wallet,
     inventory_movement, product_price_history, credit_debit_notes,
-    dian_billing, purchases, audit, fiscal_period, revoked_token,
+    dian_billing, purchases, audit, fiscal_period, revoked_token, accounting_events,
 )
 from app.models.sql.accounting import (
     chart_of_accounts,
@@ -34,6 +34,7 @@ from app.models.sql.accounting import (
     bank_reconciliation,
     reconciliation_line,
 )
+from app.models.sql import accounting_audit
 from app.core.database import Base, url_para_sqlalchemy
 
 target_metadata = Base.metadata

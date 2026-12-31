@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from app.api.v1.accounting_request import financial_request
+from fastapi import Header, APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from typing import List, Optional
 
@@ -296,6 +297,8 @@ def cancel_repair_order(
     company_dep: company_model.Company = Depends(verify_company_membership),
     db: Session = Depends(get_db),
     current_user: user_model.User = Depends(require_permission("repair", "delete")),
+    refund: bool = False, recover: bool = False,
+    idempotency_key: str | None = Header(default=None, max_length=120),
 ):
     """
     Cancel a repair order and its associated invoice if it exists.
@@ -310,11 +313,16 @@ def cancel_repair_order(
 
     service = repair_service.RepairService(db)
     try:
-        result = service.cancel_repair_order(repair_order_id, company_id)
-        db.commit()
-        return result
+        return financial_request(
+            db, company_id, current_user.id, "repair.cancel_repair_order", idempotency_key,
+            [repair_order_id, refund, recover],
+            lambda: service.cancel_repair_order(repair_order_id, company_id, refund=refund, recover=recover),
+            rep_schema.RepairOrderResponse,
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(
             status_code=500, detail=f"Error cancelling repair order: {str(e)}"
@@ -597,6 +605,7 @@ def generate_invoice_from_repair_order(
     company_dep: company_model.Company = Depends(verify_company_membership),
     db: Session = Depends(get_db),
     current_user: user_model.User = Depends(require_permission("repair", "create")),
+    idempotency_key: str | None = Header(default=None, max_length=120),
 ):
     """
     Generate an invoice from a completed repair order.
@@ -611,14 +620,19 @@ def generate_invoice_from_repair_order(
         raise HTTPException(status_code=404, detail="Company not found")
 
     service = repair_service.RepairService(db)
+    def generate():
+        invoice = service.create_invoice_from_repair(repair_order_id, company_id, payment_data)
+        if invoice is None:
+            raise HTTPException(status_code=404, detail="Orden inexistente")
+        return service.get_repair_order_with_items(repair_order_id, company_id)
+
     try:
-        db_invoice = service.create_invoice_from_repair(repair_order_id, company_id, payment_data)
-        db.commit()
-        # Return the repair order with updated invoice link
-        db_repair_order = service.get_repair_order_with_items(
-            repair_order_id, company_id
+        return financial_request(
+            db, company_id, current_user.id, "repair.invoice", idempotency_key,
+            [repair_order_id, payment_data.model_dump(mode="json") if payment_data else None],
+            generate,
+            rep_schema.RepairOrderWithItemsResponse,
         )
-        return db_repair_order
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -765,3 +779,16 @@ def delete_technician(
     if not success:
         raise HTTPException(status_code=404, detail="Technician not found")
     return None
+
+
+@router.post("/{order_id}/items/{item_id}/consume", response_model=rep_schema.RepairOrderResponse)
+def consume_part(order_id: int,item_id: int,company_id: int,
+                 company_dep=Depends(verify_company_membership),db: Session=Depends(get_db),
+                 user=Depends(require_permission("repair","create")),
+                 idempotency_key: str | None=Header(default=None,max_length=120)):
+    service=repair_service.RepairService(db)
+    try:
+        return financial_request(db,company_id,user.id,"repair.consume",idempotency_key,[order_id,item_id],
+            lambda:service.consume_part(order_id,item_id,company_id),rep_schema.RepairOrderResponse)
+    except ValueError as exc:
+        raise HTTPException(status_code=400,detail=str(exc)) from exc

@@ -81,6 +81,11 @@ const routes = [
         component: () => import('@/views/Accounting/IndexView.vue')
       },
       {
+        path: '/accounting/audit',
+        name: 'accounting-audit',
+        component: () => import('@/views/Accounting/AuditView.vue')
+      },
+      {
         path: '/accounting/chart-of-accounts',
         name: 'chart-of-accounts',
         component: () => import('@/views/Accounting/ChartOfAccountsListView.vue')
@@ -182,6 +187,11 @@ const routes = [
         path: '/repair',
         name: 'repair',
         component: () => import('@/views/Repair/RepairView.vue')
+      },
+      {
+        path: '/repair/archivo-2026',
+        name: 'repair-historical',
+        component: () => import('@/views/Repair/AtencionesHistoricasView.vue')
       },
       {
         path: '/repair/:id',

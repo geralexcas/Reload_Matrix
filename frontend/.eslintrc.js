@@ -1,18 +1,14 @@
 module.exports = {
   root: true,
-  env: {
-    node: true
-  },
-  extends: [
-    'plugin:vue/vue3-essential',
-    '@vue/standard'
-  ],
+  env: { node: true, browser: true, es2021: true },
+  extends: ['eslint:recommended', 'plugin:vue/vue3-essential'],
   parserOptions: {
-    parser: '@babel/eslint-parser'
+    parser: '@babel/eslint-parser',
+    requireConfigFile: false,
+    ecmaVersion: 2021,
+    sourceType: 'module'
   },
   rules: {
-    // override/add rules settings here, such as:
-    // 'vue/no-multi-spaces': 'off'
     'no-console': process.env.NODE_ENV === 'production' ? 'warn' : 'off',
     'no-debugger': process.env.NODE_ENV === 'production' ? 'warn' : 'off'
   }

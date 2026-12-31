@@ -62,6 +62,11 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    if user.company_id:
+        from app.models.sql.company_archive import CompanyArchive
+        if db.get(CompanyArchive, user.company_id):
+            raise HTTPException(status_code=403, detail="La empresa está archivada")
+
     # Set tenant context for ORM auto-filter + RLS (the before_cursor_execute
     # event in tenant_context reads this ContextVar and sets app.tenant_id on
     # the PG connection before every query).  Users with company_id get
@@ -106,6 +111,9 @@ def verify_company_membership(
     current_user: user_model.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> company_model.Company:
+    from app.models.sql.company_archive import CompanyArchive
+    if db.get(CompanyArchive, company_id):
+        raise HTTPException(status_code=403, detail="La empresa está archivada")
     # Platform-admin: superuser without company_id — can access any tenant
     if current_user.is_superuser and not current_user.company_id:
         db_company = db.query(company_model.Company).filter(

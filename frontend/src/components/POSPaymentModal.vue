@@ -110,12 +110,12 @@
 
           <!-- Alert if incomplete payment -->
           <div v-if="form.payment_method !== 'CREDIT' && isPartialPayment" class="alert-warning">
-            ⚠️ El monto ingresado (${{ formatCOP(effectiveAmount) }}) es menor al total. La factura quedará en estado de pago parcial.
+            Aplicado {{ formatCOP(effectiveAmount) }} · Saldo {{ formatCOP(totalAmount - effectiveAmount) }}.  El monto ingresado (${{ formatCOP(effectiveAmount) }}) es menor al total. La factura quedará en estado de pago parcial.
           </div>
 
           <div class="modal-footer">
             <button type="button" class="btn btn-secondary" @click="$emit('cancel')">Cancelar</button>
-            <button type="submit" class="btn btn-success" :disabled="!isValid">
+            <button type="submit" class="btn btn-success" :disabled="!isValid || submitting">
               Facturar y Registrar
             </button>
           </div>
@@ -126,13 +126,14 @@
 </template>
 
 <script>
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useStore } from 'vuex'
 import { formatCOP } from '@/utils/formatters'
 
 export default {
   name: 'POSPaymentModal',
   props: {
+    submitting: Boolean,
     totalAmount: {
       type: Number,
       required: true
@@ -154,7 +155,6 @@ export default {
 
     const cashAccounts = computed(() => store.getters['treasury/getCashAccounts'] || [])
     const bankAccounts = computed(() => store.getters['treasury/getBankAccounts'] || [])
-    const companyId = computed(() => store.getters['company/selectedCompanyId'] || 1)
 
     const setPaymentMethod = (method) => {
       form.value.payment_method = method
@@ -208,6 +208,7 @@ export default {
     })
 
     const confirmPayment = () => {
+      if (props.submitting || !isValid.value) return
       let is_paid = false;
       let payment_account_type = null;
       let payment_account_id = null;
@@ -223,7 +224,7 @@ export default {
       emit('confirm', {
          is_paid: is_paid,
          payment_method: form.value.payment_method,
-         amount_paid: effectiveAmount.value,
+         amount_paid: form.value.payment_method === 'CASH' ? amountReceived.value : effectiveAmount.value,
          payment_account_type,
          payment_account_id,
          reference: form.value.reference

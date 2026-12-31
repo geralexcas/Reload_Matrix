@@ -24,12 +24,20 @@
 
         <div class="form-group">
           <label>Método de Pago *</label>
-          <select v-model="form.payment_method" required>
+          <select v-model="form.payment_method" @change="form.payment_account_id = null" required>
             <option value="CASH">Efectivo</option>
             <option value="BANK_TRANSFER">Transferencia Bancaria</option>
             <option value="CHECK">Cheque</option>
             <option value="CREDIT_CARD">Tarjeta de Crédito</option>
           </select>
+            <label v-if="!['CREDIT', 'PARTIAL_CREDIT', 'CREDIT_CARD'].includes(form.payment_method)">
+              Cuenta de egreso
+              <select v-model="form.payment_account_id" class="form-control">
+                <option :value="null">Seleccione</option>
+                <option v-for="a in eligibleAccounts" :key="a.id" :value="a.id">{{ a.name || a.bank_name }}</option>
+              </select>
+            </label>
+
         </div>
 
         <div class="form-group">
@@ -62,7 +70,7 @@
           <button 
             type="button" 
             class="quick-amount-btn" 
-            @click="form.amount = purchase?.total_amount || 0"
+            @click="form.amount = pendingAmount"
           >
             Pago Total
           </button>
@@ -80,6 +88,7 @@
 </template>
 
 <script>
+import api from '@/services/api'
 import { ref, computed, onMounted } from 'vue'
 import { useStore } from 'vuex'
 
@@ -95,13 +104,29 @@ export default {
 
     const loading = ref(false)
 
+    const requestKey = crypto.randomUUID()
+    const treasuryAccounts = ref({cash_accounts: [], bank_accounts: []})
+    onMounted(async () => {
+      try {
+        const { data } = await api.get('/api/v1/treasury/summary/', { params: { company_id: companyId.value } })
+        treasuryAccounts.value = data
+      } catch (error) {
+        console.error('Error al consultar cuentas de egreso', error)
+      }
+    })
     const form = ref({
+      payment_account_id: null,
       payment_method: 'BANK_TRANSFER',
       amount: 0,
       payment_date: new Date().toISOString().split('T')[0],
       reference: '',
       notes: ''
     })
+    const eligibleAccounts = computed(() => {
+      const key = form.value.payment_method === 'CASH' ? 'cash_accounts' : 'bank_accounts'
+      return (treasuryAccounts.value[key] || []).filter(a => a.is_active !== false && a.linked_account_id)
+    })
+
 
     const paidAmount = computed(() => {
       return props.purchase?.payments?.reduce((sum, p) => sum + parseFloat(p.amount), 0) || 0
@@ -139,6 +164,7 @@ export default {
       loading.value = true
       try {
         await store.dispatch('purchases/registerPayment', {
+          requestKey,
           purchaseId: props.purchase.id,
           paymentData: form.value,
           companyId: companyId.value
@@ -152,6 +178,7 @@ export default {
     }
 
     return {
+      eligibleAccounts,
       loading,
       form,
       paidAmount,

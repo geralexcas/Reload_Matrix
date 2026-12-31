@@ -190,7 +190,6 @@ export default {
     async viewTransactions(account) {
       this.selectedAccount = account
       try {
-        const res = await this.$store._actions['treasury/fetchBankAccounts']
         const api = (await import('@/services/api')).default
         const r = await api.get(`${process.env.VUE_APP_API_URL}/api/v1/treasury/bank-accounts/${account.id}/transactions/`)
         this.accountTransactions = r.data

@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from app.api.v1.accounting_request import financial_request
+from fastapi import Header, APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from typing import List
 
@@ -49,6 +50,7 @@ def create_invoice_with_items(
     company_dep: company_model.Company = Depends(verify_company_membership),
     db: Session = Depends(get_db),
     current_user: user_model.User = Depends(require_permission("invoicing", "create")),
+    idempotency_key: str | None = Header(default=None, max_length=120),
 ):
     db_company = (
         db.query(company_model.Company)
@@ -60,7 +62,12 @@ def create_invoice_with_items(
 
     service = invoicing_service.InvoicingService(db)
     try:
-        return service.create_invoice_with_items(invoice_with_items, company_id)
+        return financial_request(
+            db, company_id, current_user.id, "invoice.create", idempotency_key,
+            invoice_with_items.model_dump(mode="json"),
+            lambda: service.create_invoice_with_items(invoice_with_items, company_id, commit=False),
+            inv_schema.InvoiceWithItemsResponse, invoice_with_items.issue_date,
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -140,6 +147,8 @@ def cancel_invoice(
     company_dep: company_model.Company = Depends(verify_company_membership),
     db: Session = Depends(get_db),
     current_user: user_model.User = Depends(require_permission("invoicing", "cancel")),
+    refund: bool = False, recover: bool = False,
+    idempotency_key: str | None = Header(default=None, max_length=120),
 ):
     """
     Cancel an invoice and reverse its effects (inventory, accounting, treasury)
@@ -154,9 +163,15 @@ def cancel_invoice(
 
     service = invoicing_service.InvoicingService(db)
     try:
-        return service.cancel_invoice(invoice_id, company_id)
+        return financial_request(
+            db, company_id, current_user.id, "invoice.cancel", idempotency_key, [invoice_id, refund, recover],
+            lambda: service.cancel_invoice(invoice_id, company_id, commit=False, refund=refund, recover=recover),
+            inv_schema.InvoiceResponse,
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(
             status_code=500, detail=f"Error cancelling invoice: {str(e)}"
@@ -171,6 +186,7 @@ def pay_invoice(
     company_dep: company_model.Company = Depends(verify_company_membership),
     db: Session = Depends(get_db),
     current_user: user_model.User = Depends(require_permission("invoicing", "create")),
+    idempotency_key: str | None = Header(default=None, max_length=120),
 ):
     """
     Mark a pending invoice as paid.
@@ -186,14 +202,17 @@ def pay_invoice(
 
     service = invoicing_service.InvoicingService(db)
     try:
-        return service.pay_invoice(
-            invoice_id, 
-            company_id, 
-            payment_method=payment_data.payment_method,
-            payment_account_id=payment_data.payment_account_id
+        return financial_request(
+            db, company_id, current_user.id, "invoice.payment", idempotency_key,
+            [invoice_id, payment_data.model_dump(mode="json")],
+            lambda: service.pay_invoice(invoice_id, company_id, payment_data.payment_method,
+                                        payment_data.payment_account_id, amount_paid=payment_data.amount_paid, wallet=payment_data.wallet_amount_applied, advance=payment_data.as_advance, commit=False),
+            inv_schema.InvoiceResponse,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(
             status_code=500, detail=f"Error paying invoice: {str(e)}"
@@ -212,6 +231,7 @@ def create_credit_debit_note(
     company_dep: company_model.Company = Depends(verify_company_membership),
     db: Session = Depends(get_db),
     current_user: user_model.User = Depends(require_permission("invoicing", "create")),
+    idempotency_key: str | None = Header(default=None, max_length=120),
 ):
     db_company = (
         db.query(company_model.Company)
@@ -223,10 +243,11 @@ def create_credit_debit_note(
 
     service = cdn_service.CreditDebitNoteService(db)
     try:
-        note = service.create_note(note_data, company_id, current_user.id)
+        return financial_request(db,company_id,current_user.id,"invoice.note",idempotency_key,
+            note_data.model_dump(mode="json"),lambda:service.create_note(note_data,company_id,current_user.id),
+            inv_schema.CreditDebitNoteResponse)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    return note
 
 
 @router.get(
@@ -342,7 +363,32 @@ def send_note_to_dian(
 
     service = cdn_service.CreditDebitNoteService(db)
     try:
-        result = service.send_to_dian(note_id, company_id)
+        result = service.send_to_dian(note_id, company_id, commit=True)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     return result
+
+@router.post("/credit-debit-notes/{note_id}/response", response_model=inv_schema.CreditDebitNoteResponse)
+def register_note_response(note_id: int, data: inv_schema.NoteResponseEvidence, company_id: int,
+                           company_dep=Depends(verify_company_membership), db: Session=Depends(get_db),
+                           user=Depends(require_permission("invoicing","create")),
+                           idempotency_key: str | None=Header(default=None,max_length=120)):
+    from app.services.note_ledger import resolve
+    try:
+        return financial_request(db,company_id,user.id,"invoice.note_response",idempotency_key,
+            [note_id,data.model_dump()],lambda:resolve(db,company_id,note_id,data.accepted,data.evidence),
+            inv_schema.CreditDebitNoteResponse)
+    except ValueError as exc:
+        raise HTTPException(status_code=400,detail=str(exc)) from exc
+
+
+@router.post("/{invoice_id}/publish",response_model=inv_schema.InvoiceWithItemsResponse)
+def publish_invoice(invoice_id: int,company_id: int,company_dep=Depends(verify_company_membership),
+                    db: Session=Depends(get_db), user=Depends(require_permission("invoicing","create")),
+                    idempotency_key: str | None=Header(default=None,max_length=120)):
+    service=invoicing_service.InvoicingService(db)
+    try:
+        return financial_request(db,company_id,user.id,"invoice.publish",idempotency_key,[invoice_id],
+            lambda:service.publish_draft(invoice_id,company_id),inv_schema.InvoiceWithItemsResponse)
+    except ValueError as exc:
+        raise HTTPException(status_code=400,detail=str(exc)) from exc

@@ -1,7 +1,9 @@
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from app.api.v1.accounting_request import financial_request
+from fastapi import Header, APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from datetime import datetime
+from decimal import Decimal
 
 from app.models.sql import company as company_model, user as user_model
 from app.schemas import treasury as treasury_schema
@@ -266,18 +268,16 @@ def deposit(
     company_dep: company_model.Company = Depends(verify_company_membership),
     db: Session = Depends(get_db),
     current_user: user_model.User = Depends(require_permission("treasury", "create")),
+    idempotency_key: str | None = Header(default=None, max_length=120),
 ):
     _verify_company(db, company_id)
     service = treasury_service.TreasuryService(db)
     try:
-        return service.deposit(
-            account_type=data.account_type,
-            account_id=data.account_id,
-            amount=data.amount,
-            description=data.description or "",
-            reference=data.reference or "",
-            company_id=company_id,
-            user_id=current_user.id,
+        return financial_request(
+            db, company_id, current_user.id, "treasury.deposit", idempotency_key,
+            data.model_dump(mode="json"),
+            lambda: service.deposit(**data.model_dump(), company_id=company_id, user_id=current_user.id, commit=False),
+            treasury_schema.TreasuryTransactionResponse,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -294,18 +294,16 @@ def withdraw(
     company_dep: company_model.Company = Depends(verify_company_membership),
     db: Session = Depends(get_db),
     current_user: user_model.User = Depends(require_permission("treasury", "create")),
+    idempotency_key: str | None = Header(default=None, max_length=120),
 ):
     _verify_company(db, company_id)
     service = treasury_service.TreasuryService(db)
     try:
-        return service.withdraw(
-            account_type=data.account_type,
-            account_id=data.account_id,
-            amount=data.amount,
-            description=data.description or "",
-            reference=data.reference or "",
-            company_id=company_id,
-            user_id=current_user.id,
+        return financial_request(
+            db, company_id, current_user.id, "treasury.withdraw", idempotency_key,
+            data.model_dump(mode="json"),
+            lambda: service.withdraw(**data.model_dump(), company_id=company_id, user_id=current_user.id, commit=False),
+            treasury_schema.TreasuryTransactionResponse,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -322,20 +320,16 @@ def transfer(
     company_dep: company_model.Company = Depends(verify_company_membership),
     db: Session = Depends(get_db),
     current_user: user_model.User = Depends(require_permission("treasury", "transfer")),
+    idempotency_key: str | None = Header(default=None, max_length=120),
 ):
     _verify_company(db, company_id)
     service = treasury_service.TreasuryService(db)
     try:
-        return service.transfer(
-            from_account_type=data.from_account_type,
-            from_account_id=data.from_account_id,
-            to_account_type=data.to_account_type,
-            to_account_id=data.to_account_id,
-            amount=data.amount,
-            description=data.description or "",
-            reference=data.reference or "",
-            company_id=company_id,
-            user_id=current_user.id,
+        return financial_request(
+            db, company_id, current_user.id, "treasury.transfer", idempotency_key,
+            data.model_dump(mode="json"),
+            lambda: service.transfer(**data.model_dump(), company_id=company_id, user_id=current_user.id, commit=False),
+            treasury_schema.TreasuryTransactionResponse,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -353,7 +347,7 @@ def transfer(
 )
 def record_bank_fee(
     bank_id: int,
-    amount: float = Query(..., gt=0),
+    amount: Decimal = Query(..., gt=0),
     description: str = Query(""),
     reference: str = Query(""),
     company_id: int = Query(...),
@@ -383,7 +377,7 @@ def record_bank_fee(
 )
 def record_bank_interest(
     bank_id: int,
-    amount: float = Query(..., gt=0),
+    amount: Decimal = Query(..., gt=0),
     description: str = Query(""),
     reference: str = Query(""),
     company_id: int = Query(...),

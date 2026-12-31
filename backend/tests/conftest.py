@@ -38,6 +38,11 @@ TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engin
 # inline tras create_all cuando TEST_DB=postgres. Permite reset por test sin
 # pelear con la tabla alembic_version.
 _RLS_TENANT_TABLES = [
+    "accounting_audit_runs", "accounting_audit_results", "accounting_audit_findings",
+    "accounting_audit_observations", "accounting_audit_actions", "accounting_audit_closes",
+    "accounting_events", "accounting_event_lines", "accounting_applications",
+    "accounting_dispatches", "accounting_policies", "accounting_revisions", "accounting_closures",
+    "repair_historical_events",
     "products", "product_price_history", "inventory_movements", "partners",
     "fiscal_periods", "invoices", "invoice_resolutions", "credit_debit_notes",
     "wallets", "dian_billing_ranges", "repair_orders", "warranties",
@@ -84,6 +89,7 @@ def _seed_all_permissions(session):
         "wallet":     ["read", "create", "update", "deposit", "withdraw", "manage"],
         "treasury":   ["read", "create", "update", "delete", "transfer", "reconcile", "manage"],
         "accounting": ["read", "create", "update", "delete", "post", "view"],
+        "accounting_audit": ["read","run","manage","justify","export","close"],
         "admin":      ["read", "create", "update", "delete", "manage"],
         "users":      ["read", "create", "update", "delete", "manage"],
         "dashboard":  ["read"],
@@ -349,3 +355,14 @@ def platform_admin_headers(client, platform_admin_user):
     assert response.status_code == 200
     token = response.json()["access_token"]
     return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def periodo_contable(request, db_session):
+    """Preparar explícitamente el período en pruebas que antes dependían de su ausencia."""
+    name = next(k for k in ("company_simple","company_comun","test_company") if k in request.fixturenames)
+    company = request.getfixturevalue(name)
+    now = datetime.now(timezone.utc)
+    db_session.add(FiscalPeriod(company_id=company.id, start_date=now-timedelta(days=365),
+                                end_date=now+timedelta(days=365), is_closed=False))
+    db_session.commit()

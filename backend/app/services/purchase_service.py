@@ -1,3 +1,7 @@
+from app.services.accounting_integrity import lock_company, money
+from app.services import purchase_ledger
+from app.services.fiscal_rules import percentage
+from app.services.document_ledger import partner
 from sqlalchemy.orm import Session, joinedload
 from typing import List, Optional, Dict
 from datetime import datetime, date, timedelta, timezone
@@ -6,9 +10,6 @@ from app.models.sql.purchases import Purchase, PurchaseItem, PurchasePayment
 from app.models.sql import company as company_model
 from app.models.sql.partners import Partner
 from app.schemas import purchase as purchase_schema
-from app.services.inventory_service import InventoryService
-from app.services.accounting_service import AccountingService
-from app.models.sql.accounting.journal_entry import JournalEntry
 import fitz
 from google import genai
 from google.genai import types
@@ -34,12 +35,12 @@ class PurchaseService:
             logging.error(f"Error convirtiendo valores de ítem a Decimal: {e} - Item: {item}")
             raise ValueError(f"Valor numérico inválido en el ítem: {e}")
 
-        subtotal = quantity * unit_price
-        discount_amount = subtotal * (discount_percent / 100)
+        subtotal = money(quantity * unit_price)
+        discount_amount = money(subtotal * (discount_percent / 100))
         subtotal_after_discount = subtotal - discount_amount
 
         tax_rate = Decimal(str(item.tax_rate))
-        tax_amount = subtotal_after_discount * (tax_rate / 100)
+        tax_amount = money(subtotal_after_discount * percentage(tax_rate))
 
         line_total = subtotal_after_discount + tax_amount
 
@@ -67,6 +68,8 @@ class PurchaseService:
         commit: bool = False,
     ) -> Purchase:
         """Create a new purchase invoice with items"""
+        lock_company(self.db, company_id)
+        partner(self.db, company_id, purchase_data.partner_id)
         # Verify purchase number doesn't already exist to prevent duplicates
         existing = self.db.query(Purchase).filter(
             Purchase.purchase_number == purchase_data.purchase_number,
@@ -109,6 +112,8 @@ class PurchaseService:
             total_discount += values["discount_amount"]
             calculated_items.append((item, values))
 
+        if purchase_data.discount_amount > total_subtotal:
+            raise ValueError("Descuento global superior a la base")
         total_amount = total_subtotal + total_tax - purchase_data.discount_amount
 
         # Helper to parse date string to datetime
@@ -163,6 +168,7 @@ class PurchaseService:
         for item, values in calculated_items:
             db_item = PurchaseItem(
                 purchase_id=db_purchase.id,
+                allocation=item.allocation,
                 product_id=item.product_id,
                 description=item.description,
                 quantity=item.quantity,
@@ -178,94 +184,20 @@ class PurchaseService:
 
         self.db.flush()
 
-        # Update inventory and create payment if purchase is issued
-        if db_purchase.status in ["ISSUED", "PAID", "PARTIAL"]:
-            self._update_inventory(db_purchase, company_id)
-            self._create_accounting_entry(db_purchase, company_id)
-
-            # Create automatic payment if payment method is not credit AND no payment exists yet
-            if db_purchase.status in [
-                "ISSUED",
-                "PAID",
-            ] and db_purchase.payment_method not in ["CREDIT", "PARTIAL_CREDIT"]:
-                # Check if payment already exists to prevent duplicates
-                existing_payment = (
-                    self.db.query(PurchasePayment)
-                    .filter(PurchasePayment.purchase_id == db_purchase.id)
-                    .first()
-                )
-                if not existing_payment:
-                    db_payment = PurchasePayment(
-                        purchase_id=db_purchase.id,
-                        payment_method=db_purchase.payment_method,
-                        amount=db_purchase.total_amount,
-                        payment_date=db_purchase.purchase_date,
-                        reference=f"Auto-{db_purchase.purchase_number}",
-                        created_by=user_id,
-                    )
-                    self.db.add(db_payment)
-                    self.db.flush()
-
-                    # Auto update status to PAID since payment covers total amount
-                    db_purchase.status = "PAID"
-
-                    # Create treasury transaction to decrease bank/cash balance
-                    self._create_treasury_transaction(db_purchase, db_payment, company_id)
-
-        try:
+        if db_purchase.status != "DRAFT":
+            if db_purchase.status not in ("ISSUED","PAID"):
+                raise ValueError("Estado inicial inválido")
+            purchase_ledger.issue(self.db,db_purchase)
             self.db.flush()
-            if commit:
-                self.db.commit()
-            self.db.refresh(db_purchase)
-        except Exception as e:
-            self.db.rollback()
-            raise ValueError(f"Error al guardar la compra: {str(e)}")
-
+            if db_purchase.payment_method not in ("CREDIT","PARTIAL_CREDIT") and db_purchase.status != "PAID":
+                self.register_payment(db_purchase.id,purchase_schema.PurchasePaymentCreate(
+                    payment_method=db_purchase.payment_method,amount=Decimal(db_purchase.ledger["due"]),
+                    payment_date=db_purchase.purchase_date,payment_account_id=purchase_data.payment_account_id
+                ),company_id,user_id)
+        self.db.flush()
+        if commit:
+            self.db.commit()
         return db_purchase
-
-    def _update_inventory(self, purchase: Purchase, company_id: int):
-        """Update inventory from purchase items"""
-        import logging
-
-        try:
-            inventory_service = InventoryService(self.db)
-
-            for item in purchase.items:
-                if item.product_id:
-                    inventory_service.add_stock(
-                        product_id=item.product_id,
-                        quantity=item.quantity,
-                        company_id=company_id,
-                        reference=f"Purchase {purchase.purchase_number}",
-                        reference_id=purchase.id,
-                        reference_type="PURCHASE",
-                        unit_price=item.unit_price,
-                    )
-        except Exception as e:
-            logging.warning(
-                f"Error updating inventory for purchase {purchase.purchase_number}: {e}"
-            )
-
-    def _create_accounting_entry(self, purchase: Purchase, company_id: int):
-        """Create automatic accounting entry for purchase"""
-        import logging
-
-        try:
-            accounting_service = AccountingService(self.db)
-
-            accounting_service.create_journal_entry_from_purchase(
-                purchase_id=purchase.id,
-                company_id=company_id,
-                total_amount=purchase.total_amount,
-                subtotal=purchase.subtotal,
-                tax_amount=purchase.tax_amount,
-                partner_id=purchase.partner_id,
-                payment_method=purchase.payment_method,
-            )
-        except Exception as e:
-            logging.warning(
-                f"Error creating accounting entry for purchase {purchase.purchase_number}: {e}"
-            )
 
     def get_purchases(
         self,
@@ -343,12 +275,15 @@ class PurchaseService:
                 
             # Calculate days until due
             days_until_due = None
-            if purchase.due_date:
-                days_until_due = (purchase.due_date - now).days
+            due_date = purchase.due_date
+            if due_date and due_date.tzinfo is None:
+                due_date = due_date.replace(tzinfo=timezone.utc)
+            if due_date:
+                days_until_due = (due_date - now).days
             
             # Determine status
-            is_overdue = purchase.due_date and purchase.due_date < now
-            is_upcoming = purchase.due_date and now <= purchase.due_date <= upcoming_cutoff
+            is_overdue = due_date and due_date < now
+            is_upcoming = due_date and now <= due_date <= upcoming_cutoff
             
             invoice_data = {
                 "id": purchase.id,
@@ -402,271 +337,70 @@ class PurchaseService:
             .first()
         )
 
-    def update_purchase(
-        self,
-        purchase_id: int,
-        purchase_data: purchase_schema.PurchaseUpdate,
-        company_id: int,
-        commit: bool = False,
-    ) -> Optional[Purchase]:
-        """Update a purchase"""
-        db_purchase = self.get_purchase_by_id(purchase_id, company_id)
-        if not db_purchase:
-            return None
-
-        # Only allow updates for DRAFT or ISSUED status
-        if db_purchase.status not in ["DRAFT", "ISSUED"]:
-            raise ValueError("Cannot update purchase in current status")
-
-        # Check if purchase number already exists (excluding current purchase)
-        new_purchase_number = purchase_data.purchase_number
-        if new_purchase_number and new_purchase_number != db_purchase.purchase_number:
-            existing = self.db.query(Purchase).filter(
-                Purchase.purchase_number == new_purchase_number,
-                Purchase.company_id == company_id,
-                Purchase.id != purchase_id
-            ).first()
-            if existing:
-                raise ValueError(f"Ya existe otra compra con el número {new_purchase_number}. Use un número diferente.")
-
-        # Store original status to detect changes
-        original_status = db_purchase.status
-        original_payment_method = db_purchase.payment_method
-
-        update_data = purchase_data.model_dump(exclude_unset=True)
-
-        # Handle enum conversion
-        if "payment_method" in update_data:
-            update_data["payment_method"] = update_data["payment_method"].value
-        if "status" in update_data:
-            update_data["status"] = update_data["status"].value
-
-        for key, value in update_data.items():
-            setattr(db_purchase, key, value)
-
+    def update_purchase(self,purchase_id,purchase_data,company_id,commit=False):
+        lock_company(self.db,company_id)
+        purchase=self.get_purchase_by_id(purchase_id,company_id)
+        if purchase is None: return None
+        if purchase.status!="DRAFT":
+            raise ValueError("Use el flujo de corrección para una compra causada")
+        changes=purchase_data.model_dump(exclude_unset=True)
+        status=changes.pop("status",None)
+        if status not in (None,"DRAFT","ISSUED"): raise ValueError("Estado inválido")
+        for name,value in changes.items():
+            if name not in ("purchase_number","purchase_date","due_date","notes","payment_method","partner_id"):
+                raise ValueError("El importe se deriva de las líneas")
+            setattr(purchase,name,value)
+        partner(self.db,company_id,purchase.partner_id)
+        if status=="ISSUED":
+            if purchase.payment_method not in ("CREDIT","PARTIAL_CREDIT"):
+                raise ValueError("Emita a crédito y registre el pago con la cuenta explícita")
+            purchase_ledger.issue(self.db,purchase)
         self.db.flush()
-        if commit:
-            self.db.commit()
-        self.db.refresh(db_purchase)
+        if commit: self.db.commit()
+        return purchase
 
-        # Only update inventory/accounting when status CHANGES to ISSUED (not on every save)
-        status_changed_to_issued = original_status != "ISSUED" and db_purchase.status == "ISSUED"
-
-        if status_changed_to_issued:
-            self._update_inventory(db_purchase, company_id)
-            self._create_accounting_entry(db_purchase, company_id)
-
-            # Create automatic payment if not credit AND no payment exists yet
-            if db_purchase.payment_method not in ["CREDIT", "PARTIAL_CREDIT"]:
-                existing_payment = (
-                    self.db.query(PurchasePayment)
-                    .filter(PurchasePayment.purchase_id == db_purchase.id)
-                    .first()
-                )
-                if not existing_payment:
-                    user_id = None  # Will be None for updates, no user tracking
-                    db_payment = PurchasePayment(
-                        purchase_id=db_purchase.id,
-                        payment_method=db_purchase.payment_method,
-                        amount=db_purchase.total_amount,
-                        payment_date=db_purchase.purchase_date,
-                        reference=f"Auto-{db_purchase.purchase_number}",
-                        created_by=user_id,
-                    )
-                    self.db.add(db_payment)
-                    db_purchase.status = "PAID"
-                    if commit:
-                        self.db.commit()
-                    self._create_treasury_transaction(db_purchase, db_payment, company_id)
-                else:
-                    if commit:
-                        self.db.commit()
-
-        return db_purchase
-        if not db_purchase:
-            return False
-
-        if db_purchase.status != "DRAFT":
-            raise ValueError("Only DRAFT purchases can be deleted")
-
-        self.db.delete(db_purchase)
-        if commit:
-            self.db.commit()
+    def delete_purchase(self,purchase_id,company_id,commit=False):
+        lock_company(self.db,company_id)
+        purchase=self.get_purchase_by_id(purchase_id,company_id)
+        if not purchase: return False
+        if purchase.status!="DRAFT": raise ValueError("Solo se elimina un borrador")
+        self.db.delete(purchase)
+        self.db.flush()
+        if commit: self.db.commit()
         return True
 
-    def cancel_purchase(self, purchase_id: int, company_id: int, commit: bool = False) -> Purchase:
-        """
-        Cancel a purchase and reverse its effects.
-        - Reverse inventory stock
-        - Create reversing accounting entry
-        - Reverse treasury transactions if payments exist
-        """
-        db_purchase = self.get_purchase_by_id(purchase_id, company_id)
-        if not db_purchase:
-            raise ValueError("Purchase not found")
-
-        if db_purchase.status == "CANCELLED":
-            return db_purchase
-
-        # 1. Reverse Inventory
-        if db_purchase.status in ["ISSUED", "PAID", "PARTIAL"]:
-            inventory_service = InventoryService(self.db)
-            for item in db_purchase.items:
-                if item.product_id:
-                    inventory_service.deduct_stock(
-                        product_id=item.product_id,
-                        quantity=item.quantity,
-                        company_id=company_id,
-                    )
-
-        # 2. Reverse Accounting
-        if db_purchase.status in ["ISSUED", "PAID", "PARTIAL"]:
-            accounting_service = AccountingService(self.db)
-            # Find the original journal entry by reference
-            reference = f"CP-{db_purchase.id:06d}"
-            original_je = (
-                self.db.query(JournalEntry)
-                .filter(
-                    JournalEntry.reference == reference,
-                    JournalEntry.company_id == company_id
-                )
-                .first()
-            )
-            if original_je:
-                accounting_service.reverse_journal_entry(
-                    je_id=original_je.id,
-                    company_id=company_id,
-                    description=f"Anulación de compra #{db_purchase.purchase_number}"
-                )
-
-        # 3. Reverse Payments in Treasury
-        from app.services.treasury_service import TreasuryService
-        treasury_service = TreasuryService(self.db)
-        for payment in db_purchase.payments:
-            # We "deposit" back what was "withdrawn"
-            # We need to find the correct account. 
-            # In our system, payments usually affect bank or cash based on payment_method.
-            account_type = "CASH" if payment.payment_method == "CASH" else "BANK"
-            
-            # Find an active account of that type for the company
-            if account_type == "CASH":
-                accounts = treasury_service.get_cash_accounts(company_id)
-            else:
-                accounts = treasury_service.get_bank_accounts(company_id)
-            
-            if accounts:
-                treasury_service.deposit(
-                    account_type=account_type,
-                    account_id=accounts[0].id,
-                    amount=payment.amount,
-                    description=f"Reversión de pago por anulación - Factura {db_purchase.purchase_number}",
-                    reference=f"REV-PAY-{payment.id}",
-                    company_id=company_id
-                )
-
-        # 4. Set status to CANCELLED
-        db_purchase.status = "CANCELLED"
+    def cancel_purchase(self,purchase_id,company_id,commit=False,*,refund=False):
+        lock_company(self.db,company_id)
+        purchase=self.get_purchase_by_id(purchase_id,company_id)
+        if not purchase: raise ValueError("Compra inexistente")
+        purchase_ledger.cancel(self.db,purchase,refund)
         self.db.flush()
-        if commit:
-            self.db.commit()
-        self.db.refresh(db_purchase)
-        
-        return db_purchase
+        if commit: self.db.commit()
+        return purchase
 
-    def register_payment(
-        self,
-        purchase_id: int,
-        payment_data: purchase_schema.PurchasePaymentCreate,
-        company_id: int,
-        user_id: int = None,
-        commit: bool = False,
-    ) -> PurchasePayment:
-        """Register a payment for a purchase"""
-        db_purchase = self.get_purchase_by_id(purchase_id, company_id)
-        if not db_purchase:
-            raise ValueError("Purchase not found")
-
-        if db_purchase.status == "CANCELLED":
-            raise ValueError("Cannot make payment to cancelled purchase")
-
-        # Calculate paid amount
-        total_paid = sum(p.amount for p in db_purchase.payments)
-        remaining = db_purchase.total_amount - total_paid
-
-        # Use a small epsilon to prevent floating-point/decimal conversion false positives
-        if payment_data.amount > remaining + Decimal("0.02"):
-            raise ValueError(f"Payment amount exceeds remaining balance of {remaining}")
-
-        # Create payment record
-        db_payment = PurchasePayment(
-            purchase_id=purchase_id,
-            payment_method=payment_data.payment_method.value,
-            amount=payment_data.amount,
-            payment_date=payment_data.payment_date or datetime.now(timezone.utc),
-            reference=payment_data.reference,
-            notes=payment_data.notes,
-            created_by=user_id,
-        )
-
-        self.db.add(db_payment)
-
-        # Update purchase status
-        total_paid_after = total_paid + payment_data.amount
-        if total_paid_after >= db_purchase.total_amount:
-            db_purchase.status = "PAID"
-        else:
-            db_purchase.status = "PARTIAL"
-
-        self.db.flush()
-        if commit:
-            self.db.commit()
-        self.db.refresh(db_payment)
-
-        # Create treasury transaction if payment is not credit
-        if payment_data.payment_method not in ["CREDIT", "PARTIAL_CREDIT"]:
-            self._create_treasury_transaction(db_purchase, db_payment, company_id)
-
-        return db_payment
-
-    def _create_treasury_transaction(
-        self, purchase: Purchase, payment: PurchasePayment, company_id: int
-    ):
-        """Create treasury transaction for the payment"""
-        from app.services.treasury_service import TreasuryService
-
-        treasury_service = TreasuryService(self.db)
-
-        # Determine account type based on payment method
-        if payment.payment_method in ["CASH"]:
-            account_type = "CASH"
-            # Get first cash account
-            cash_accounts = treasury_service.get_cash_accounts(company_id)
-            if not cash_accounts:
-                return  # No cash account configured
-            account_id = cash_accounts[0].id
-        else:
-            account_type = "BANK"
-            # Get first bank account
-            bank_accounts = treasury_service.get_bank_accounts(company_id)
-            if not bank_accounts:
-                return  # No bank account configured
-            account_id = bank_accounts[0].id
-
+    def register_payment(self,purchase_id,payment_data,company_id,user_id=None,commit=False):
+        lock_company(self.db,company_id)
+        purchase=self.db.query(Purchase).filter_by(id=purchase_id,company_id=company_id).populate_existing().with_for_update().one_or_none()
+        if not purchase: raise ValueError("Compra inexistente")
+        method=payment_data.payment_method.value
+        if method in ("CREDIT","PARTIAL_CREDIT"): raise ValueError("Indique el medio de pago efectivo")
+        if method=="CREDIT_CARD":
+            if payment_data.payment_account_id is not None: raise ValueError("La tarjeta empresarial causa un pasivo")
+        elif not payment_data.payment_account_id:
+            raise ValueError("Seleccione la cuenta del egreso")
+        payment=PurchasePayment(purchase_id=purchase_id,payment_method=method,amount=payment_data.amount,
+            payment_date=payment_data.payment_date or purchase_ledger.now(),reference=payment_data.reference,
+            notes=payment_data.notes,created_by=user_id)
         try:
-            treasury_service.withdraw(
-                account_type=account_type,
-                account_id=account_id,
-                amount=payment.amount,
-                description=f"Pago a proveedor - Factura {purchase.purchase_number}",
-                reference=payment.reference,
-                company_id=company_id,
-                skip_journal_entry=True,
-            )
-        except Exception as e:
-            # Log error but don't fail the payment
-            import logging
-
-            logging.warning(f"Error creating treasury transaction: {e}")
+            self.db.add(payment)
+            self.db.flush()
+            purchase_ledger.pay(self.db,purchase,payment,payment_data.payment_account_id)
+            self.db.flush()
+            if commit: self.db.commit()
+        except Exception:
+            self.db.rollback()
+            raise
+        return payment
 
     def get_statistics(
         self, company_id: int, start_date: date = None, end_date: date = None
@@ -706,8 +440,11 @@ class PurchaseService:
             else:
                 pending_amount += p.total_amount - paid
 
+            due_date = p.due_date
+            if due_date and due_date.tzinfo is None:
+                due_date = due_date.replace(tzinfo=timezone.utc)
             if p.status == "OVERDUE" or (
-                p.due_date and p.due_date < now and p.status != "PAID"
+                due_date and due_date < now and p.status != "PAID"
             ):
                 overdue_count += 1
 
@@ -754,6 +491,8 @@ class PurchaseService:
         if not purchase:
             return Decimal("0.00")
 
+        if purchase.ledger:
+            return Decimal(purchase.ledger["due"])
         paid = sum(p.amount for p in purchase.payments)
         return purchase.total_amount - paid
 

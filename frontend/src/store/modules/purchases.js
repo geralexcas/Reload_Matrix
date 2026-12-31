@@ -49,12 +49,12 @@ const actions = {
       commit('setLoading', false)
     }
   },
-  async createPurchase({ commit }, { purchaseData, companyId }) {
+  async createPurchase({ commit }, { purchaseData, companyId, requestKey }) {
     commit('setLoading', true)
     commit('clearError')
     try {
       const res = await api.post('/api/v1/purchases/', purchaseData, {
-        params: { company_id: companyId }
+        params: { company_id: companyId }, headers: requestKey ? { "Idempotency-Key": requestKey } : {}
       })
       commit('setPurchase', res.data)
       return res
@@ -115,12 +115,12 @@ const actions = {
       commit('setLoading', false)
     }
   },
-  async cancelPurchase({ commit }, { purchaseId, companyId }) {
+  async cancelPurchase({ commit }, { purchaseId, companyId, refund = false }) {
     commit('setLoading', true)
     commit('clearError')
     try {
       const res = await api.post(`/api/v1/purchases/${purchaseId}/cancel`, null, {
-        params: { company_id: companyId }
+        params: { company_id: companyId, refund }
       })
       commit('setPurchase', res.data)
       return res
@@ -131,12 +131,12 @@ const actions = {
       commit('setLoading', false)
     }
   },
-  async registerPayment({ commit }, { purchaseId, paymentData, companyId }) {
+  async registerPayment({ commit }, { purchaseId, paymentData, companyId, requestKey }) {
     commit('setLoading', true)
     commit('clearError')
     try {
       const res = await api.post(`/api/v1/purchases/${purchaseId}/pay`, paymentData, {
-        params: { company_id: companyId }
+        params: { company_id: companyId }, headers: requestKey ? { "Idempotency-Key": requestKey } : {}
       })
       return res
     } catch (err) {

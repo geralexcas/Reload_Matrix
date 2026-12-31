@@ -43,7 +43,7 @@ class TestWalletAmountValidation:
         with pytest.raises(ValueError, match="mayor a cero"):
             service.withdraw(wallet.id, Decimal("0"), "desc", test_company.id)
 
-    def test_deposit_success(self, db_session, test_company):
+    def test_deposit_success(self, db_session, test_company, periodo_contable):
         wallet = self._create_wallet(db_session, test_company)
         service = WalletService(db_session)
         tx = service.deposit(wallet.id, Decimal("50000"), "test", test_company.id, commit=True)
@@ -51,7 +51,7 @@ class TestWalletAmountValidation:
         db_session.refresh(wallet)
         assert wallet.balance == Decimal("150000.00")
 
-    def test_withdraw_success(self, db_session, test_company):
+    def test_withdraw_success(self, db_session, test_company, periodo_contable):
         wallet = self._create_wallet(db_session, test_company)
         service = WalletService(db_session)
         tx = service.withdraw(wallet.id, Decimal("30000"), "test", test_company.id, commit=True)

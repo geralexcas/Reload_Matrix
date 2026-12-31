@@ -710,17 +710,17 @@ def get_balance_general(
     return result
 
 
-@router.get("/formulario-350/")
+@router.get("/retenciones/auxiliar/")
+@router.get("/formulario-350/", deprecated=True)
 def get_formulario_350(
     company_id: int,
     year: int = Query(..., ge=2020, le=2030),
     company_dep: company_model.Company = Depends(verify_company_membership),
     db: Session = Depends(get_db),
-    current_user: user_model.User = Depends(get_current_user),
+    current_user: user_model.User = Depends(require_permission("accounting","read")),
 ):
     """
-    Formulario 350 - Declaración de Renta Persona Jurídica.
-    Genera los datos para la declaración de renta según formato DIAN.
+    Auxiliar de retenciones para revisión contable.
     """
     db_company = (
         db.query(company_model.Company)

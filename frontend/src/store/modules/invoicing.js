@@ -57,34 +57,22 @@ const actions = {
     }
   },
   async sendToDian({ commit }, { invoiceId, company_id }) {
-    try {
-      const res = await api.post(`/api/v1/invoicing/${invoiceId}/send-to-dian/`, null, {
-        params: { company_id }
-      })
-      commit('update_invoice_dian_status', { id: invoiceId, status: res.data.estado_dian })
-      return res
-    } catch (err) {
-      throw err
-    }
+    const res = await api.post(`/api/v1/invoicing/${invoiceId}/send-to-dian/`, null, {
+      params: { company_id }
+    })
+    commit('update_invoice_dian_status', { id: invoiceId, status: res.data.estado_dian })
+    return res
   },
   async fetchNotes({ commit }, { company_id }) {
-    try {
-      const res = await api.get('/api/v1/invoicing/credit-debit-notes/', {
-        params: { company_id }
-      })
-      commit('set_notes', res.data)
-    } catch (err) {
-      throw err
-    }
+    const res = await api.get('/api/v1/invoicing/credit-debit-notes/', {
+      params: { company_id }
+    })
+    commit('set_notes', res.data)
   },
   async createNote({ commit }, { noteData, company_id }) {
-    try {
-      const res = await api.post(`/api/v1/invoicing/credit-debit-notes/?company_id=${company_id}`, noteData)
-      commit('add_note', res.data)
-      return res
-    } catch (err) {
-      throw err
-    }
+    const res = await api.post(`/api/v1/invoicing/credit-debit-notes/?company_id=${company_id}`, noteData)
+    commit('add_note', res.data)
+    return res
   }
 }
 

@@ -150,6 +150,7 @@ class TestGetAccountByCode:
             assert account.code == code
 
 
+@pytest.mark.usefixtures("periodo_contable")
 class TestJournalEntryFromPurchase:
 
     def test_purchase_with_comun_regime(self, db_session, company_comun):
@@ -272,6 +273,7 @@ class TestJournalEntryFromPurchase:
         assert inventory_lines[0].debit_amount == Decimal("119000.00"), "Simple debe registrar total (incluye IVA) en inventario"
 
 
+@pytest.mark.usefixtures("periodo_contable")
 class TestJournalEntryForInitialStock:
 
     def test_initial_stock_with_cash(self, db_session, test_company):
@@ -309,6 +311,7 @@ class TestJournalEntryForInitialStock:
         assert credit_lines[0].credit_amount == Decimal("50000.00")
 
 
+@pytest.mark.usefixtures("periodo_contable")
 class TestGetJournalEntryWithLines:
 
     def test_returns_entry_with_lines_and_account_details(self, db_session, test_company):
@@ -364,6 +367,7 @@ class TestGetJournalEntryWithLines:
         assert result is None
 
 
+@pytest.mark.usefixtures("periodo_contable")
 class TestPostJournalEntryTreasurySync:
 
     def test_post_creates_treasury_transaction_when_linked(self, db_session, test_company):

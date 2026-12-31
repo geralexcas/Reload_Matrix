@@ -4,6 +4,7 @@ import company from './modules/company'
 import admin from './modules/admin'
 import inventory from './modules/inventory'
 import accounting from './modules/accounting'
+import accountingAudit from "./modules/accountingAudit"
 import partners from './modules/partners'
 import wallet from './modules/wallet'
 import repair from './modules/repair'
@@ -21,6 +22,7 @@ export default createStore({
     admin,
     inventory,
     accounting,
+    accountingAudit,
     partners,
     wallet,
     repair,

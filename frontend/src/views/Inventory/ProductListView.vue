@@ -299,7 +299,7 @@ export default {
         })
     },
     
-    adjustStock(productId) {
+    adjustStock() {
       // This would open a stock adjustment modal
       this.$toast.info('Funcionalidad de ajuste de stock en desarrollo')
     },

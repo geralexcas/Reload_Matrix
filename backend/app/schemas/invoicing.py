@@ -41,7 +41,7 @@ class InvoiceBase(BaseModel):
     @field_validator("status")
     @classmethod
     def status_must_be_valid(cls, v):
-        allowed = ["DRAFT", "ISSUED", "PAID", "CANCELLED"]
+        allowed = ["DRAFT", "ISSUED", "PAID", "PARTIAL", "CANCELLED"]
         if v not in allowed:
             raise ValueError(f"Invoice status must be one of {allowed}")
         return v
@@ -54,6 +54,9 @@ class InvoiceCreate(InvoiceBase):
 
 
 class InvoiceResponse(InvoiceBase):
+    balance_due: Optional[Decimal] = None
+    amount_received: Optional[Decimal] = None
+    change_due: Optional[Decimal] = None
     id: int
     company_id: int
     created_at: datetime
@@ -72,6 +75,7 @@ class InvoiceResponse(InvoiceBase):
 
 # Invoice Item Schema
 class InvoiceItemBase(BaseModel):
+    tax_treatment: Optional[str] = None
     description: str = Field(..., max_length=255)
     quantity: Decimal = Field(..., decimal_places=2)
     unit_price: Decimal = Field(..., decimal_places=2)
@@ -111,6 +115,8 @@ class InvoiceItemResponse(InvoiceItemBase):
 
 # Invoice with Items (for creating an invoice with items in one go)
 class InvoiceWithItemsCreate(BaseModel):
+    as_advance: bool = False
+    tax_concept: str = "BIENES"
     invoice_number: Optional[str] = Field(None, max_length=50)
     invoice_type: str  # SALE or PURCHASE
     partner_id: int
@@ -153,7 +159,7 @@ class InvoiceWithItemsCreate(BaseModel):
     @field_validator("status")
     @classmethod
     def status_must_be_valid(cls, v):
-        allowed = ["DRAFT", "ISSUED", "PAID", "CANCELLED"]
+        allowed = ["DRAFT", "ISSUED", "PAID", "PARTIAL", "CANCELLED"]
         if v not in allowed:
             raise ValueError(f"Invoice status must be one of {allowed}")
         return v
@@ -192,11 +198,18 @@ class CreditDebitNoteBase(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class NoteLine(BaseModel):
+    invoice_item_id: int
+    base: Decimal = Field(gt=0, decimal_places=2)
+    recover_quantity: Decimal = Field(0, ge=0, decimal_places=2)
+
 class CreditDebitNoteCreate(CreditDebitNoteBase):
+    items: list[NoteLine] = Field(min_length=1)
     original_invoice_id: int
 
 
 class CreditDebitNoteResponse(CreditDebitNoteBase):
+    ledger: Optional[dict] = None
     id: int
     company_id: int
     original_invoice_id: int
@@ -212,5 +225,13 @@ class CreditDebitNoteResponse(CreditDebitNoteBase):
 
 
 class InvoicePayment(BaseModel):
+    amount_paid: Optional[Decimal] = Field(None, gt=0, decimal_places=2)
+    wallet_amount_applied: Decimal = Field(Decimal("0.00"), ge=0, decimal_places=2)
+    as_advance: bool = False
     payment_method: str = Field(..., description="CASH, TRANSFER, CARD, WALLET")
     payment_account_id: Optional[int] = Field(None, description="ID opcional de la cuenta de tesorería específica")
+
+
+class NoteResponseEvidence(BaseModel):
+    accepted: bool
+    evidence: str = Field(min_length=1,max_length=500)

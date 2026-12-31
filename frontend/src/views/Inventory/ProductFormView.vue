@@ -104,7 +104,8 @@ export default {
         })
       } else if (productData.is_bulk) {
         // Bulk Create
-        const { is_bulk, ...bulkData } = productData
+        const bulkData = { ...productData }
+        delete bulkData.is_bulk
         this.$store.dispatch('inventory/bulkCreateProducts', { 
           bulkData, 
           companyId 

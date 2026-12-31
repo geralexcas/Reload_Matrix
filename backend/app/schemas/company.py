@@ -22,6 +22,8 @@ class CompanyBase(BaseModel):
     @field_validator("nit")
     @classmethod
     def nit_must_be_valid_format(cls, v):
+        if v is None:
+            return v
         if not all(c.isdigit() or c == "-" for c in v):
             raise ValueError("NIT must contain only digits and hyphens")
         return v.replace("-", "").upper()
@@ -72,6 +74,7 @@ class CompanyAdminUser(BaseModel):
 
 
 class CompanyResponse(CompanyBase):
+    nit: Optional[str] = None
     id: int
     logo_url: Optional[str] = None
     is_active: bool

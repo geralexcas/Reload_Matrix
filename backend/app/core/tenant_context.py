@@ -32,7 +32,13 @@ def _set_tenant_guc(conn, cursor, statement, parameters, context, executemany):
     tenant_id = current_tenant_id.get()
     if tenant_id is None:
         return
-    cursor.execute("SET LOCAL app.tenant_id = %s", (str(tenant_id),))
+    if getattr(cursor, "name", None):
+        # Un cursor de servidor solo admite SELECT. Configurar la misma
+        # transacción mediante un cursor común antes de abrirlo.
+        with conn.connection.cursor() as setup_cursor:
+            setup_cursor.execute("SET LOCAL app.tenant_id = %s", (str(tenant_id),))
+    else:
+        cursor.execute("SET LOCAL app.tenant_id = %s", (str(tenant_id),))
 
 
 @event.listens_for(Session, "do_orm_execute")
@@ -54,6 +60,13 @@ def _tenant_auto_filter(execute_state):
     tenant_id = current_tenant_id.get()
     if tenant_id is None:
         return
+
+    from app.models.sql.accounting_events import CompanyRow
+
+    execute_state.statement = execute_state.statement.options(
+        with_loader_criteria(CompanyRow, lambda row: row.company_id == tenant_id,
+                             include_aliases=True)
+    )
 
     def _criteria(cls):
         try:

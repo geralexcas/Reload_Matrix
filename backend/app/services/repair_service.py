@@ -322,6 +322,7 @@ class RepairService:
                 issue_reported=item.issue_reported,
                 quantity=item.quantity,
                 unit_cost=item.unit_cost,
+                item_type=item.item_type, actual_cost=item.actual_cost,
                 discount=item.discount,
                 tax_rate=item.tax_rate,
                 tax_amount=item.tax_amount,
@@ -333,17 +334,19 @@ class RepairService:
             self.db.add(db_ri)
 
             # Calculate costs based on warranty status
-            if item.warranty_status == "NO_WARRANTY":
-                total_parts_cost += item.quantity * item.unit_price
-            # For warranty items, we track costs but don't charge customer
-            # Labor costs would need to be determined separately
+            if item.warranty_status == "NO_WARRANTY" and item.item_type != "CUSTODY":
+                if item.item_type == "LABOR" or (not item.product_id and item.item_type != "PART"):
+                    total_labor_cost += item.line_total
+                else:
+                    total_parts_cost += item.line_total
 
         # Update totals
         db_ro.total_labor_cost = (
             total_labor_cost  # This would need more detailed tracking
         )
         db_ro.total_parts_cost = total_parts_cost
-        db_ro.total_amount = total_parts_cost  # Simplified for now
+        db_ro.total_amount = total_parts_cost + total_labor_cost
+        self.db.flush()
 
         if commit:
             self.db.commit()
@@ -422,66 +425,27 @@ class RepairService:
             return True
         return False
 
-    def cancel_repair_order(self, repair_order_id: int, company_id: int, commit: bool = False) -> RepairOrder:
-        """
-        Cancel a repair order and reverse all effects (inventory, invoice)
-        """
-        db_ro = self.get_repair_order_with_items(repair_order_id, company_id)
-        if not db_ro:
-            raise ValueError("Repair order not found")
+    def cancel_repair_order(self,repair_order_id,company_id,commit=False,*,refund=True,recover=True):
+        from app.services.accounting_integrity import lock_company
+        from app.services.invoicing_service import InvoicingService
+        lock_company(self.db,company_id)
+        order=self.get_repair_order_by_id(repair_order_id,company_id,bloquear=True)
+        if not order: raise ValueError("Orden inexistente")
+        if order.invoice_id:
+            InvoicingService(self.db).cancel_invoice(order.invoice_id,company_id,commit=False,refund=refund,recover=recover)
+        elif recover and order.status!="CANCELLED":
+            from app.services.document_ledger import move,post
+            from app.services.accounting_integrity import money
+            for item in order.items:
+                if item.product_id and item.consumed_quantity:
+                    cost=money(item.actual_cost*item.consumed_quantity)
+                    move(self.db,company_id,item.product_id,item.consumed_quantity,"REPAIR_RETURN",item.id,item.actual_cost,True)
+                    post(self.db,company_id,f"REPAIR-RETURN-{item.id}",[("1140",cost),("6135",-cost)])
+        order.status="CANCELLED"
+        self.db.flush()
+        if commit: self.db.commit()
+        return order
 
-        if db_ro.status == "CANCELLED":
-            return db_ro
-
-        try:
-            # 1. Revertir inventario ANTES de cancelar la factura
-            if db_ro.invoice_id and db_ro.items:
-                from app.services.inventory_service import InventoryService
-                inventory_service = InventoryService(self.db)
-                
-                for repair_item in db_ro.items:
-                    if repair_item.product_id:
-                        # Devolver al inventario
-                        inventory_service.add_stock(
-                            product_id=repair_item.product_id,
-                            quantity=repair_item.quantity,
-                            company_id=company_id,
-                            reference=f"Cancel Repair {db_ro.order_number}",
-                            reference_id=db_ro.id,
-                            reference_type="REPAIR_CANCEL",
-                            commit=False,
-                        )
-
-            # 2. Cancelar factura si existe
-            if db_ro.invoice_id:
-                from app.services.invoicing_service import InvoicingService
-                inv_service = InvoicingService(self.db)
-                try:
-                    if hasattr(inv_service, 'cancel_invoice'):
-                        inv_service.cancel_invoice(db_ro.invoice_id, company_id)
-                    else:
-                        from app.models.sql.invoicing import Invoice
-                        invoice = self.db.query(Invoice).filter(
-                            Invoice.id == db_ro.invoice_id
-                        ).first()
-                        if invoice:
-                            invoice.status = "CANCELLED"
-                except Exception as e:
-                    logger.warning("Associated invoice %s could not be cancelled: %s", db_ro.invoice_id, e)
-
-            # 3. Marcar como cancelada
-            db_ro.status = "CANCELLED"
-            self.db.flush()
-            if commit:
-                self.db.commit()
-            self.db.refresh(db_ro)
-            
-            return db_ro
-        except Exception as e:
-            self.db.rollback()
-            raise ValueError(f"Error al cancelar orden de reparación: {str(e)}")
-
-    # Repair Item methods
     def create_repair_item(
         self,
         repair_item: rep_schema.RepairItemCreate,
@@ -504,6 +468,7 @@ class RepairService:
             issue_reported=repair_item.issue_reported,
             quantity=repair_item.quantity,
             unit_cost=repair_item.unit_cost,
+                item_type=repair_item.item_type, actual_cost=repair_item.actual_cost,
             discount=repair_item.discount,
             tax_rate=repair_item.tax_rate,
             tax_amount=repair_item.tax_amount,
@@ -533,6 +498,11 @@ class RepairService:
     ) -> bool:
         from app.models.sql.repair import RepairItem
 
+        from app.services.accounting_integrity import lock_company
+        lock_company(self.db,company_id)
+        db_ro=self.get_repair_order_by_id(repair_order_id,company_id,bloquear=True)
+        if not db_ro:
+            return False
         item = (
             self.db.query(RepairItem)
             .filter(
@@ -543,8 +513,8 @@ class RepairService:
         if not item:
             return False
 
-        # Get the repair order
-        db_ro = self.get_repair_order_by_id(repair_order_id, company_id)
+        if item.consumed_quantity or db_ro.invoice_id:
+            raise ValueError("El concepto tiene movimientos contables")
         if db_ro:
             # Update totals
             if item.warranty_status == "NO_WARRANTY":
@@ -578,189 +548,61 @@ class RepairService:
             self.db.refresh(db_ro)
         return db_ro
 
-    def create_invoice_from_repair(
-        self, repair_order_id: int, company_id: int, payment_data: Optional[POSPayment] = None, commit: bool = False
-    ) -> Optional[Invoice]:
-        """
-        Automatically generate an invoice from a completed repair order
-        """
-        # La factura vinculada se comprueba después de obtener el bloqueo.
-        db_ro = self.get_repair_order_by_id(repair_order_id, company_id, bloquear=True)
-        if not db_ro:
-            return None
+    def consume_part(self, repair_order_id, item_id, company_id):
+        from app.services.accounting_integrity import lock_company, money
+        from app.services.document_ledger import move,post
+        lock_company(self.db,company_id)
+        order=self.get_repair_order_by_id(repair_order_id,company_id,bloquear=True)
+        if not order or order.invoice_id or order.status=="CANCELLED":
+            raise ValueError("Orden no disponible para consumo")
+        line=next((i for i in order.items if i.id==item_id and i.product_id and i.item_type!="CUSTODY"),None)
+        if not line: raise ValueError("Repuesto inexistente")
+        if line.consumed_quantity: return order
+        quantity=Decimal(line.quantity)
+        unit=move(self.db,company_id,line.product_id,-quantity,"REPAIR_PART",line.id)
+        cost=money(unit*quantity)
+        post(self.db,company_id,f"REPAIR-PART-{line.id}",[("6135",cost),("1140",-cost)])
+        line.actual_cost=unit
+        line.consumed_quantity=quantity
+        self.db.flush()
+        return order
 
-        # Check if repair is cancelled
-        if db_ro.status == "CANCELLED":
-            raise ValueError(
-                "Cannot generate invoice for a cancelled repair order"
-            )
-            
-        if not db_ro.items:
-            raise ValueError(
-                "Repair order must have at least one service or part to generate an invoice"
-            )
-
-        # Check if invoice already exists
-        if db_ro.invoice_id:
-            existing_invoice = (
-                self.db.query(Invoice).filter(Invoice.id == db_ro.invoice_id).first()
-            )
-            if existing_invoice:
-                return existing_invoice
-
-        # Get partner (customer) info
-        partner = (
-            self.db.query(partner_model.Partner)
-            .filter(partner_model.Partner.id == db_ro.partner_id)
-            .first()
-        )
-        if not partner:
-            raise ValueError("Partner not found")
-
-        # Calculate totals from repair items
-        total_labor_cost = Decimal("0.00")
-        total_parts_cost = Decimal("0.00")
-
-        for item in db_ro.items:
-            # For simplicity, we're treating all items as parts cost
-            # In a real system, you'd distinguish between labor and parts
-            item_total = item.quantity * item.unit_cost
-            total_parts_cost += item_total
-
-        # If warranty was applied, customer pays nothing
-        if db_ro.warranty_applied:
-            total_amount = Decimal("0.00")
-        else:
-            total_amount = (
-                total_parts_cost  # Simplified - would include labor in real system
-            )
-
-        # Generate sequence invoice number
+    def create_invoice_from_repair(self,repair_order_id,company_id,payment_data=None,commit=False):
+        from app.services.accounting_integrity import lock_company
+        from app.services.document_ledger import now
+        from app.services.fiscal_rules import calculate,policy
         from app.services.invoicing_service import InvoicingService
-        invoice_number = InvoicingService(self.db).generate_invoice_number(company_id, "SALE")
+        lock_company(self.db,company_id)
+        order=self.get_repair_order_by_id(repair_order_id,company_id,bloquear=True)
+        if not order: return None
+        service=InvoicingService(self.db)
+        if order.invoice_id:
+            return service.get_invoice_by_id(order.invoice_id,company_id)
+        when=now()
+        profile=policy(self.db,company_id,when)
+        lines=[]; origins=[]
+        for item in sorted(order.items,key=lambda line:line.id):
+            if item.item_type=="CUSTODY" or (not item.item_type and not item.product_id and not item.unit_cost):
+                continue
+            free=order.warranty_applied or item.warranty_status=="IN_WARRANTY"
+            unit,discount,rate=(Decimal(0),)*3 if free else (item.unit_cost,item.discount,item.tax_rate)
+            base,vat,_=calculate(item.quantity,unit,discount,rate,profile)
+            lines.append(dict(description=item.description,quantity=item.quantity,unit_price=unit,
+                discount=discount,tax_rate=rate,tax_amount=vat,line_total=base+vat,product_id=item.product_id,serial_number=item.serial_number))
+            origins.append(item)
+        if not lines: raise ValueError("Registre conceptos de servicio o repuestos")
+        if payment_data and payment_data.payment_method=="CREDIT":
+            payment_data=None
+        data=inv_schema.InvoiceWithItemsCreate(invoice_type="SALE",partner_id=order.partner_id,issue_date=when,
+            status="ISSUED",total_amount=sum(line["line_total"] for line in lines),repair_id=order.id,items=lines,
+            tax_concept="SERVICIOS",is_paid=bool(payment_data and payment_data.is_paid),
+            payment_method=payment_data.payment_method if payment_data else "CREDIT",
+            payment_account_id=payment_data.payment_account_id if payment_data else None,
+            amount_paid=payment_data.amount_paid if payment_data and payment_data.amount_paid else None,
+            wallet_amount_applied=payment_data.wallet_amount_applied if payment_data else Decimal(0),
+            as_advance=bool(payment_data and payment_data.as_advance))
+        return service.create_invoice_with_items(data,company_id,commit=commit,repair_lines=origins)
 
-        invoice_status = "DRAFT"
-        if payment_data and payment_data.is_paid:
-            invoice_status = "PAID"
-        
-        # Create invoice
-        invoice_data = inv_schema.InvoiceCreate(
-            invoice_number=invoice_number,
-            invoice_type="SALE",
-            partner_id=db_ro.partner_id,
-            issue_date=db_ro.issue_date,
-            due_date=None,  # Could set based on company policy
-            total_amount=total_amount,
-            currency=db_ro.currency,
-            status=invoice_status,
-            estado_dian="BORRADOR",
-            motivo_rechazo=None,
-        )
-
-        db_invoice = Invoice(**invoice_data.model_dump(), company_id=company_id)
-        self.db.add(db_invoice)
-        self.db.flush()  # Get ID without committing
-
-        # Create invoice items from repair items
-        for repair_item in db_ro.items:
-            invoice_item_data = inv_schema.InvoiceItemCreate(
-                description=repair_item.description,
-                quantity=repair_item.quantity,
-                unit_price=repair_item.unit_cost,
-                discount=Decimal("0.00"),
-                tax_rate=Decimal(
-                    "0.00"
-                ),  # Simplified - would calculate based on tax rules
-                tax_amount=Decimal("0.00"),
-                line_total=repair_item.quantity * repair_item.unit_cost,
-                product_id=repair_item.product_id,
-            )
-
-            db_invoice_item = InvoiceItem(
-                invoice_id=db_invoice.id, **invoice_item_data.model_dump()
-            )
-            self.db.add(db_invoice_item)
-
-        # Link invoice to repair order
-        db_ro.invoice_id = db_invoice.id
-
-        # Deduct inventory for repair items that have products linked
-        from app.services.inventory_service import InventoryService
-
-        inventory_service = InventoryService(self.db)
-
-        deducted_products = []
-        for repair_item in db_ro.items:
-            if repair_item.product_id:
-                product = inventory_service.deduct_stock(
-                    product_id=repair_item.product_id,
-                    quantity=repair_item.quantity,
-                    company_id=company_id,
-                )
-                deducted_products.append(
-                    {
-                        "product_id": repair_item.product_id,
-                        "product_name": product.name,
-                        "quantity_deducted": repair_item.quantity,
-                        "remaining_stock": product.stock_level,
-                    }
-                )
-
-        # Create automatic journal entry
-        from app.services.accounting_service import AccountingService
-
-        accounting_service = AccountingService(self.db)
-
-        if db_ro.warranty_applied:
-            # Warranty: record costs without revenue
-            accounting_service._create_warranty_journal_entry(
-                invoice_id=db_invoice.id,
-                company_id=company_id,
-                parts_cost=total_parts_cost,
-                labor_cost=total_labor_cost,
-            )
-        else:
-            # Normal invoice: create revenue journal entry
-            tax_amount = Decimal("0.00")
-            for item in db_ro.items:
-                tax_amount += item.tax_amount
-
-            accounting_service.create_journal_entry_from_invoice(
-                invoice_id=db_invoice.id,
-                company_id=company_id,
-                total_amount=total_amount,
-                subtotal=total_parts_cost,
-                tax_amount=tax_amount,
-                partner_id=db_ro.partner_id,
-                is_warranty=False,
-                source_type="REPAIR",
-                is_paid=payment_data.is_paid if payment_data else False,
-                payment_method=payment_data.payment_method if payment_data else "CREDIT",
-                payment_account_id=payment_data.payment_account_id if payment_data else None,
-            )
-            
-        # Register payment if provided
-        if payment_data and payment_data.is_paid and payment_data.payment_account_type and payment_data.payment_account_id:
-            from app.services.treasury_service import TreasuryService
-            treasury_service = TreasuryService(self.db)
-            
-            treasury_service.deposit(
-                account_type=payment_data.payment_account_type,
-                account_id=payment_data.payment_account_id,
-                amount=payment_data.amount_paid or total_amount,
-                description=f"Cobro reparación {invoice_number}",
-                reference=payment_data.reference or f"Pago Fra. {invoice_number}",
-                company_id=company_id,
-                skip_journal_entry=True,
-                commit=False,
-            )
-
-        if commit:
-            self.db.commit()
-        self.db.refresh(db_invoice)
-        return db_invoice
-
-    # Warranty methods
     def create_warranty(
         self, warranty: rep_schema.WarrantyCreate, company_id: int, commit: bool = False
     ) -> Warranty:
@@ -874,7 +716,11 @@ class RepairService:
         if db_warranty.status != "ACTIVE":
             raise ValueError("Warranty must be active to file a claim")
 
-        if db_warranty.end_date < datetime.now(timezone.utc):
+        end_date = db_warranty.end_date
+        if end_date.tzinfo is None:
+            # SQLite conserva los timestamps sin zona horaria.
+            end_date = end_date.replace(tzinfo=timezone.utc)
+        if end_date < datetime.now(timezone.utc):
             db_warranty.status = "EXPIRED"
             if commit:
                 self.db.commit()

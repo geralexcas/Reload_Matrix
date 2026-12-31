@@ -4,7 +4,12 @@
     <div v-if="!showCreateModal">
       <div class="view-header">
         <h2>Módulo de Reparación</h2>
-        <button class="btn btn-primary" @click="openCreateModal">+ Nueva Orden</button>
+        <div>
+          <router-link v-if="archivoDisponible" class="btn btn-outline-secondary mr-2" :to="{ name: 'repair-historical' }">
+            Atenciones de órdenes 2026
+          </router-link>
+          <button class="btn btn-primary" @click="openCreateModal">+ Nueva Orden</button>
+        </div>
       </div>
 
       <!-- Barra de búsqueda -->
@@ -315,6 +320,22 @@ export default {
     const { t } = useI18n()
     const companyId = computed(() => store.getters['company/selectedCompanyId'])
 
+    const archivoDisponible = ref(false)
+    watch(companyId, async (cid, anterior, onCleanup) => {
+      archivoDisponible.value = false
+      if (!cid) return
+      const consulta = new AbortController()
+      onCleanup(() => consulta.abort())
+      try {
+        const { data } = await api.get('/api/v1/taller-historico/disponibilidad', {
+          params: { company_id: cid }, signal: consulta.signal
+        })
+        if (!consulta.signal.aborted) archivoDisponible.value = data.disponible === true
+      } catch {
+        // La recepción normal sigue disponible sin conexión al archivo.
+      }
+    }, { immediate: true })
+
     const orders = ref([])
     const partners = ref([])
     const loading = ref(true)
@@ -551,6 +572,7 @@ export default {
     })
 
     return {
+      archivoDisponible,
       orders,
       partners,
       loading,

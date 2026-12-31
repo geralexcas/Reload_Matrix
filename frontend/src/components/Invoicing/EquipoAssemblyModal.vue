@@ -184,7 +184,7 @@ export default {
       const itemsToAddToInvoice = [];
       
       // Calcular la ganancia proporcional para cada parte y agregarla a la lista de items
-      this.parts.forEach((part, index) => {
+      this.parts.forEach((part) => {
         const lineCost = part.cost * part.quantity;
         
         // Proporción de este componente sobre el costo total

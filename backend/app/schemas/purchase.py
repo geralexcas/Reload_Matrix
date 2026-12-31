@@ -33,6 +33,7 @@ class PartnerSimple(BaseModel):
 
 # Purchase Item Schemas
 class PurchaseItemBase(BaseModel):
+    allocation: Optional[str] = None
     product_id: Optional[int] = None
     description: Optional[str] = "Sin descripción"
     quantity: Decimal = Field(..., gt=0)
@@ -77,6 +78,7 @@ class PurchasePaymentBase(BaseModel):
 
 
 class PurchasePaymentCreate(PurchasePaymentBase):
+    payment_account_id: Optional[int] = Field(None, gt=0)
     pass
 
 
@@ -181,6 +183,7 @@ class PurchaseResponse(BaseModel):
 
 
 class PurchaseWithItemsCreate(BaseModel):
+    payment_account_id: Optional[int] = Field(None, gt=0)
     purchase_number: str
     partner_id: int
     purchase_date: Optional[datetime] = None

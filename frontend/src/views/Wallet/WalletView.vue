@@ -214,8 +214,6 @@
 </template>
 
 <script>
-import { computed } from 'vue'
-import { useStore } from 'vuex'
 import WalletReceiptModal from '@/components/Wallet/WalletReceiptModal.vue'
 
 export default {

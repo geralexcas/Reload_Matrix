@@ -156,6 +156,9 @@ def toggle_company_active(
     )
     if not db_company:
         raise HTTPException(status_code=404, detail="Company not found")
+    from app.models.sql.company_archive import CompanyArchive
+    if db.get(CompanyArchive, company_id):
+        raise HTTPException(status_code=403, detail="La empresa está archivada")
     db_company.is_active = not db_company.is_active
     db.commit()
     db.refresh(db_company)

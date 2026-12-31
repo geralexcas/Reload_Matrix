@@ -1,4 +1,5 @@
 from sqlalchemy import (
+    JSON,
     Column,
     Integer,
     String,
@@ -15,6 +16,10 @@ from app.core.database import Base
 
 
 class Invoice(Base):
+    balance_due = Column(Numeric(15,2))
+    amount_received = Column(Numeric(15,2))
+    change_due = Column(Numeric(15,2))
+    ledger = Column(JSON, nullable=True)
     __tablename__ = "invoices"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -37,7 +42,7 @@ class Invoice(Base):
     total_amount = Column(Numeric(15, 2), nullable=False)
     currency = Column(String(3), default="COP")  # Moneda, por defecto COP
     status = Column(
-        Enum("DRAFT", "ISSUED", "PAID", "CANCELLED", name="invoice_status"),
+        Enum("DRAFT", "ISSUED", "PAID", "PARTIAL", "CANCELLED", name="invoice_status"),
         default="DRAFT",
     )
     # Para facturación electrónica en Colombia

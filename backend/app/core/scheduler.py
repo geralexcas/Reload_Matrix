@@ -93,6 +93,11 @@ def start_scheduler():
         replace_existing=True,
     )
     
+    import os
+    from app.services.audit_worker import scan
+    scheduler.add_job(scan, "cron", hour=int(os.getenv("ACCOUNTING_AUDIT_HOUR", "2")),
+                      timezone="America/Bogota", kwargs={"daily":True}, id="accounting_audit_day", replace_existing=True)
+    scheduler.add_job(scan, "interval", minutes=5, id="accounting_audit_queue", replace_existing=True)
     scheduler.start()
     logger.info("Programador de tareas iniciado. Copia de seguridad y verificación de trials cada 24 horas.")
 

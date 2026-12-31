@@ -1,4 +1,5 @@
 from sqlalchemy import (
+    JSON,
     Column,
     Integer,
     String,
@@ -7,7 +8,7 @@ from sqlalchemy import (
     ForeignKey,
     Enum,
     Text,
-    Float,
+    Numeric,
 )
 from sqlalchemy.sql import func
 from sqlalchemy.orm import relationship
@@ -15,6 +16,7 @@ from app.core.database import Base
 
 
 class CreditDebitNote(Base):
+    ledger = Column(JSON, nullable=True)
     __tablename__ = "credit_debit_notes"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -25,7 +27,7 @@ class CreditDebitNote(Base):
         nullable=False,
     )
     reason = Column(String(500), nullable=False)
-    amount = Column(Float, nullable=False)
+    amount = Column(Numeric(15,2), nullable=False)
     note_number = Column(String(50), nullable=False, unique=True)
     cufe = Column(String(128), nullable=True)
     xml_ubl = Column(Text, nullable=True)

@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, status, Query, UploadFile, File
+from app.api.v1.accounting_request import financial_request
+from fastapi import Header, APIRouter, Depends, HTTPException, status, Query, UploadFile, File
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from datetime import datetime, date
@@ -34,6 +35,7 @@ def create_purchase(
     company_dep: company_model.Company = Depends(verify_company_membership),
     db: Session = Depends(get_db),
     current_user: user_model.User = Depends(require_permission("purchases", "create")),
+    idempotency_key: str | None = Header(default=None, max_length=120),
 ):
     """
     Create a new purchase invoice with items.
@@ -44,13 +46,17 @@ def create_purchase(
     _verify_company(db, company_id)
     service = purchase_service.PurchaseService(db)
     try:
-        logger.info(f"Registrando compra para empresa {company_id}, usuario {current_user.id}")
-        result = service.create_purchase(purchase, company_id, current_user.id)
-        db.commit()
-        return result
+        return financial_request(
+            db, company_id, current_user.id, "purchase.create", idempotency_key,
+            purchase.model_dump(mode="json"),
+            lambda: service.create_purchase(purchase, company_id, current_user.id),
+            purchase_schema.PurchaseResponse, purchase.purchase_date,
+        )
     except ValueError as e:
         logger.warning(f"Error de validación al crear compra: {str(e)}")
         raise HTTPException(status_code=400, detail=str(e))
+    except HTTPException:
+        raise
     except Exception as e:
         logger.exception(f"Error inesperado al crear compra: {str(e)}")
         raise HTTPException(
@@ -206,6 +212,8 @@ def cancel_purchase(
     company_dep: company_model.Company = Depends(verify_company_membership),
     db: Session = Depends(get_db),
     current_user: user_model.User = Depends(require_permission("purchases", "delete")),
+    refund: bool = False,
+    idempotency_key: str | None = Header(default=None, max_length=120),
 ):
     """
     Cancel a purchase and reverse its effects (inventory, accounting, treasury)
@@ -213,9 +221,11 @@ def cancel_purchase(
     _verify_company(db, company_id)
     service = purchase_service.PurchaseService(db)
     try:
-        result = service.cancel_purchase(purchase_id, company_id)
-        db.commit()
-        return result
+        return financial_request(
+            db, company_id, current_user.id, "purchase.cancel", idempotency_key, [purchase_id, refund],
+            lambda: service.cancel_purchase(purchase_id, company_id, refund=refund),
+            purchase_schema.PurchaseResponse,
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
@@ -234,6 +244,7 @@ def register_payment(
     company_dep: company_model.Company = Depends(verify_company_membership),
     db: Session = Depends(get_db),
     current_user: user_model.User = Depends(require_permission("purchases", "create")),
+    idempotency_key: str | None = Header(default=None, max_length=120),
 ):
     """
     Register a payment for a purchase.
@@ -244,11 +255,12 @@ def register_payment(
     _verify_company(db, company_id)
     service = purchase_service.PurchaseService(db)
     try:
-        result = service.register_payment(
-            purchase_id, payment, company_id, current_user.id
+        return financial_request(
+            db, company_id, current_user.id, "purchase.payment", idempotency_key,
+            [purchase_id, payment.model_dump(mode="json")],
+            lambda: service.register_payment(purchase_id, payment, company_id, current_user.id),
+            purchase_schema.PurchasePaymentResponse, payment.payment_date,
         )
-        db.commit()
-        return result
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 

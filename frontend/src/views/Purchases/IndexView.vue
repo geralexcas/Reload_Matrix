@@ -161,7 +161,6 @@
 <script>
 import { ref, computed, onMounted, watch } from 'vue'
 import { useStore } from 'vuex'
-import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import PurchaseFormView from './PurchaseFormView.vue'
 import PaymentModal from './PaymentModal.vue'
@@ -176,7 +175,6 @@ export default {
   },
   setup() {
     const store = useStore()
-    const router = useRouter()
     const { t } = useI18n()
     const companyId = computed(() => store.getters['company/selectedCompanyId'])
 
@@ -321,6 +319,7 @@ export default {
       
       try {
         await store.dispatch('purchases/cancelPurchase', {
+          refund: purchase.payments?.length ? confirm('¿Recibió el reembolso en la cuenta de pago original?') : false,
           purchaseId: purchase.id,
           companyId: companyId.value
         })

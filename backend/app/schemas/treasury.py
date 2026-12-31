@@ -130,6 +130,7 @@ class TreasuryTransactionResponse(BaseModel):
 
 # Operation Request Schemas
 class DepositRequest(BaseModel):
+    contra_account_id: Optional[int] = Field(None, gt=0)
     account_type: str = Field(..., description="BANK or CASH")
     account_id: int
     amount: Decimal = Field(..., gt=0)
@@ -148,6 +149,7 @@ class DepositRequest(BaseModel):
 
 
 class WithdrawalRequest(BaseModel):
+    contra_account_id: Optional[int] = Field(None, gt=0)
     account_type: str = Field(..., description="BANK or CASH")
     account_id: int
     amount: Decimal = Field(..., gt=0)
@@ -229,6 +231,7 @@ class CheckStatusUpdate(BaseModel):
 
 # Summary and Report Schemas
 class TreasurySummaryAccount(BaseModel):
+    linked_account_id: Optional[int] = None
     id: int
     name: str
     type: str

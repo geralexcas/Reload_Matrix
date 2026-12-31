@@ -55,12 +55,20 @@
           </div>
           <div class="form-group mb-0">
             <label>Método de Pago *</label>
-            <select v-model="form.payment_method" required class="form-control">
+            <select v-model="form.payment_method" @change="form.payment_account_id = null" required class="form-control">
               <option value="CASH">{{ t('purchases.paymentMethod.CASH') }}</option>
               <option value="BANK_TRANSFER">{{ t('purchases.paymentMethod.BANK_TRANSFER') }}</option>
               <option value="CHECK">{{ t('purchases.paymentMethod.CHECK') }}</option>
               <option value="CREDIT">{{ t('purchases.paymentMethod.CREDIT') }}</option>
             </select>
+            <label v-if="!['CREDIT', 'PARTIAL_CREDIT', 'CREDIT_CARD'].includes(form.payment_method)">
+              Cuenta de egreso
+              <select v-model="form.payment_account_id" class="form-control">
+                <option :value="null">Seleccione</option>
+                <option v-for="a in eligibleAccounts" :key="a.id" :value="a.id">{{ a.name || a.bank_name }}</option>
+              </select>
+            </label>
+
           </div>
         </div>
       </div>
@@ -200,6 +208,7 @@
 </template>
 
 <script>
+import api from '@/services/api'
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useStore } from 'vuex'
 import { useRouter } from 'vue-router'
@@ -235,7 +244,18 @@ export default {
     const products = ref([])
     const applyIva = ref(true)
 
+    const requestKey = crypto.randomUUID()
+    const treasuryAccounts = ref({cash_accounts: [], bank_accounts: []})
+    onMounted(async () => {
+      try {
+        const { data } = await api.get('/api/v1/treasury/summary/', { params: { company_id: companyId.value } })
+        treasuryAccounts.value = data
+      } catch (error) {
+        console.error('Error al consultar cuentas de egreso', error)
+      }
+    })
     const form = ref({
+      payment_account_id: null,
       purchase_number: '',
       partner_id: '',
       purchase_date: new Date().toISOString().split('T')[0],
@@ -246,6 +266,11 @@ export default {
       discount_amount: 0,
       items: []
     })
+    const eligibleAccounts = computed(() => {
+      const key = form.value.payment_method === 'CASH' ? 'cash_accounts' : 'bank_accounts'
+      return (treasuryAccounts.value[key] || []).filter(a => a.is_active !== false && a.linked_account_id)
+    })
+
 
     const newItem = ref({
       product_id: '',
@@ -429,6 +454,7 @@ export default {
           purchase_date: form.value.purchase_date || null,
           due_date: form.value.due_date || null,
           payment_method: form.value.payment_method,
+          payment_account_id: form.value.payment_account_id,
           status: form.value.status || 'ISSUED',
           notes: form.value.notes || null,
           discount_amount: form.value.discount_amount || 0,
@@ -464,6 +490,7 @@ export default {
           })
         } else {
           await store.dispatch('purchases/createPurchase', {
+            requestKey,
             purchaseData: purchaseData,
             companyId: companyId.value
           })
@@ -672,6 +699,7 @@ export default {
     }
 
     return {
+      eligibleAccounts,
       loading,
       isExtracting,
       selectedFile,

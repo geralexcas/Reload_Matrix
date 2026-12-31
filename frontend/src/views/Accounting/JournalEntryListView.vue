@@ -373,7 +373,7 @@ export default {
       return this.createJournalEntryWithLines(params)
     },
     
-    deleteEntry(entryId) {
+    deleteEntry() {
       if (!window.confirm('¿Está seguro de que desea eliminar este asiento contable? Esta acción no se puede deshacer.')) {
         return
       }
@@ -409,7 +409,7 @@ export default {
   created() {
     this.loadJournalEntries()
   },
-  beforeDestroy() {
+  beforeUnmount() {
     clearTimeout(this.searchTimeout)
   }
 }

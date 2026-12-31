@@ -12,6 +12,7 @@ from app.api.v1.routers import (
     auth,
     company,
     accounting,
+    atenciones_historicas,
     partners,
     invoicing,
     repair,
@@ -79,10 +80,13 @@ app.add_middleware(
 # Include routers
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["auth"])
 app.include_router(company.router, prefix="/api/v1/companies", tags=["companies"])
+from app.api.v1.routers import accounting_audit
+app.include_router(accounting_audit.router, prefix="/api/v1/accounting/audit", tags=["accounting-audit"])
 app.include_router(accounting.router, prefix="/api/v1/accounting", tags=["accounting"])
 app.include_router(partners.router, prefix="/api/v1/partners", tags=["partners"])
 app.include_router(invoicing.router, prefix="/api/v1/invoicing", tags=["invoicing"])
 app.include_router(repair.router, prefix="/api/v1/repair", tags=["repair"])
+app.include_router(atenciones_historicas.router, prefix="/api/v1/taller-historico", tags=["taller-historico"])
 app.include_router(inventory.router, prefix="/api/v1/inventory", tags=["inventory"])
 app.include_router(wallet.router, prefix="/api/v1/wallet", tags=["wallet"])
 app.include_router(admin.router, prefix="/api/v1/admin", tags=["admin"])

@@ -22,10 +22,10 @@ def _make_partner(db_session, company_id, name="Cliente"):
 
 class TestRepairOrderPartnerValidation:
     def test_simple_endpoint_rejects_partner_from_other_company(
-        self, client, auth_headers, db_session, test_company
+        self, client, auth_headers, db_session, test_company, test_company_b
     ):
         """POST /api/v1/repair/simple/ con partner ajeno -> 400."""
-        partner_other = _make_partner(db_session, company_id=999, name="Otra Empresa")
+        partner_other = _make_partner(db_session, company_id=test_company_b.id, name="Otra Empresa")
 
         response = client.post(
             "/api/v1/repair/simple/",
@@ -42,10 +42,10 @@ class TestRepairOrderPartnerValidation:
         assert "cliente" in response.json()["detail"].lower()
 
     def test_base_endpoint_rejects_partner_from_other_company(
-        self, client, auth_headers, db_session, test_company
+        self, client, auth_headers, db_session, test_company, test_company_b
     ):
         """POST /api/v1/repair/ (RepairOrderCreate) con partner ajeno -> 400."""
-        partner_other = _make_partner(db_session, company_id=999, name="Otra Empresa")
+        partner_other = _make_partner(db_session, company_id=test_company_b.id, name="Otra Empresa")
 
         response = client.post(
             "/api/v1/repair/",
@@ -62,10 +62,10 @@ class TestRepairOrderPartnerValidation:
         assert "cliente" in response.json()["detail"].lower()
 
     def test_with_items_endpoint_rejects_partner_from_other_company(
-        self, client, auth_headers, db_session, test_company
+        self, client, auth_headers, db_session, test_company, test_company_b
     ):
         """POST /api/v1/repair/with-items/ con partner ajeno -> 400."""
-        partner_other = _make_partner(db_session, company_id=999, name="Otra Empresa")
+        partner_other = _make_partner(db_session, company_id=test_company_b.id, name="Otra Empresa")
 
         response = client.post(
             "/api/v1/repair/with-items/",

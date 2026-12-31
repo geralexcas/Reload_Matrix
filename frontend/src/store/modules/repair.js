@@ -49,58 +49,38 @@ const actions = {
     }
   },
   async updateStatus({ commit }, { orderId, status, company_id }) {
-    try {
-      const res = await api.put(`/api/v1/repair/${orderId}`, { status }, {
-        params: { company_id }
-      })
-      commit('update_order_status', { id: orderId, status: res.data.status })
-      return res
-    } catch (err) {
-      throw err
-    }
+    const res = await api.put(`/api/v1/repair/${orderId}`, { status }, {
+      params: { company_id }
+    })
+    commit('update_order_status', { id: orderId, status: res.data.status })
+    return res
   },
-  async generateInvoice({ commit }, { orderId, company_id, paymentData = null }) {
-    try {
-      // The backend now accepts paymentData in the request body
-      const res = await api.post(`/api/v1/repair/${orderId}/generate-invoice/`, paymentData || {}, {
-        params: { company_id }
-      })
-      return res
-    } catch (err) {
-      throw err
-    }
+  async generateInvoice(_, { orderId, company_id, paymentData = null }) {
+    // The backend now accepts paymentData in the request body
+    const res = await api.post(`/api/v1/repair/${orderId}/generate-invoice/`, paymentData || {}, {
+      params: { company_id }
+    })
+    return res
   },
   async fetchWarranties({ commit }, { company_id, status }) {
-    try {
-      const params = { company_id }
-      if (status) params.status = status
-      const res = await api.get('/api/v1/repair/warranties/', { params })
-      commit('set_warranties', res.data)
-      return res
-    } catch (err) {
-      throw err
-    }
+    const params = { company_id }
+    if (status) params.status = status
+    const res = await api.get('/api/v1/repair/warranties/', { params })
+    commit('set_warranties', res.data)
+    return res
   },
-  async fileWarrantyClaim({ commit }, { warrantyId, claimData, company_id }) {
-    try {
-      const res = await api.post(`/api/v1/repair/warranties/${warrantyId}/claim/`, claimData, {
-        params: { company_id }
-      })
-      return res
-    } catch (err) {
-      throw err
-    }
+  async fileWarrantyClaim(_, { warrantyId, claimData, company_id }) {
+    const res = await api.post(`/api/v1/repair/warranties/${warrantyId}/claim/`, claimData, {
+      params: { company_id }
+    })
+    return res
   },
   async fetchTechnicians({ commit }, { company_id }) {
-    try {
-      const res = await api.get('/api/v1/repair/technicians/', {
-        params: { company_id }
-      })
-      commit('set_technicians', res.data)
-      return res
-    } catch (err) {
-      throw err
-    }
+    const res = await api.get('/api/v1/repair/technicians/', {
+      params: { company_id }
+    })
+    commit('set_technicians', res.data)
+    return res
   }
 }
 

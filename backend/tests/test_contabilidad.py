@@ -153,7 +153,7 @@ class TestInventarioNoNegativo:
 
 
 class TestFacturacionAtomicidad:
-    def test_invoice_flow_via_api(self, client, auth_headers, test_company, chart_of_accounts):
+    def test_invoice_flow_via_api(self, db_session, client, auth_headers, test_company, chart_of_accounts):
         company_id = test_company.id
         params = {"company_id": company_id}
 
@@ -202,16 +202,16 @@ class TestFacturacionAtomicidad:
                 "invoice_type": "SALE",
                 "partner_id": partner_id,
                 "issue_date": datetime.now(timezone.utc).isoformat(),
-                "total_amount": 15000.00,
+                "status": "ISSUED", "total_amount": 17850.00,
                 "items": [
                     {
                         "description": "Producto Audit",
                         "quantity": 1,
                         "unit_price": 15000.00,
                         "discount": 0.00,
-                        "tax_rate": 0.00,
-                        "tax_amount": 0.00,
-                        "line_total": 15000.00,
+                        "tax_rate": 0.19,
+                        "tax_amount": 2850.00,
+                        "line_total": 17850.00,
                         "product_id": product_id,
                     }
                 ],
@@ -225,6 +225,24 @@ class TestFacturacionAtomicidad:
         # Verify stock was deducted
         response = client.get(f"/api/v1/inventory/{product_id}", params=params, headers=auth_headers)
         assert response.status_code == 200
+
+
+        from sqlalchemy.orm import Session
+        from app.models.sql.inventory import Product
+        from app.models.sql.inventory_movement import InventoryMovement, InventoryMovementType
+        from app.models.sql.accounting.journal_entry import JournalEntry
+
+        with Session(db_session.get_bind()) as check:
+            entry = check.query(JournalEntry).filter_by(
+                company_id=test_company.id, reference=f"INV-{invoice['id']:06d}"
+            ).one()
+            balances = {line.account.code: line.debit_amount - line.credit_amount for line in entry.lines}
+            exits = check.query(InventoryMovement).filter_by(
+                product_id=product_id, movement_type=InventoryMovementType.DEDUCT
+            ).all()
+            actual = (check.get(Product, product_id).stock_level, sum(m.quantity for m in exits), balances)
+            assert actual == (99, 1, {"1130": 17850, "4100": -15000, "2130": -2850,
+                                     "6135": 10000, "1140": -10000})
 
 
 class TestReportesFinancieros:

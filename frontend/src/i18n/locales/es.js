@@ -1,4 +1,7 @@
 export default {
+  accountingAudit: { title: "Centro de control y auditoría contable",
+    states: { queued: 'En cola', running: 'En curso', complete: 'Completa', partial: 'Parcial', failed: 'Fallida', ok: 'Conforme', incomplete: 'Sin evidencia suficiente', no_data: 'Sin datos', not_applicable: 'No aplica', critical: 'Crítica', warning: 'Advertencia', open: 'Abierto', review: 'En revisión', pending: 'Pendiente de comprobación', justified: 'Justificado', resolved: 'Resuelto' }
+  },
   app: {
     name: 'Sistema de Gestión Comercial',
     welcome: 'Bienvenido',
@@ -40,7 +43,7 @@ export default {
     patrimonio: 'Patrimonio',
     estadoResultados: 'Estado de Resultados',
     balanceGeneral: 'Balance General',
-    formulario350: 'Formulario 350',
+    formulario350: 'Auxiliar de retenciones',
   },
   purchases: {
     title: 'Compras',

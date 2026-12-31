@@ -1,4 +1,5 @@
 from sqlalchemy import (
+    JSON,
     Column,
     Integer,
     String,
@@ -15,6 +16,7 @@ from app.core.database import Base
 
 
 class Purchase(Base):
+    ledger = Column(JSON, nullable=True)
     __tablename__ = "purchases"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -83,6 +85,7 @@ class Purchase(Base):
 
 
 class PurchaseItem(Base):
+    allocation = Column(String(30))
     __tablename__ = "purchase_items"
 
     id = Column(Integer, primary_key=True, index=True)

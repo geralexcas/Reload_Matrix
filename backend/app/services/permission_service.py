@@ -13,7 +13,7 @@ from app.models.sql.user import User
 ROLE_PERMISSIONS: dict[str, list[str] | None] = {
     "ADMINISTRADOR": None,  # None = all perms
     "CONTADOR": [
-        "accounting:", "dashboard:", "partners:", "inventory:read",
+        "accounting:", "accounting_audit:", "dashboard:", "partners:", "inventory:read",
         "invoicing:", "wallet:read", "treasury:read", "admin:read", "users:read",
     ],
     "VENDEDOR": [
@@ -41,6 +41,7 @@ PERMISSION_MATRIX = {
     "wallet":     ["read", "create", "update", "deposit", "withdraw", "manage"],
     "treasury":   ["read", "create", "update", "delete", "transfer", "reconcile", "manage"],
     "accounting": ["read", "create", "update", "delete", "post", "view"],
+    "accounting_audit": ["read","run","manage","justify","export","close"],
     "admin":      ["read", "create", "update", "delete", "manage"],
     "users":      ["read", "create", "update", "delete", "manage"],
     "dashboard":  ["read"],

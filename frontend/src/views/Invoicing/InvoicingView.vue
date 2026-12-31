@@ -80,7 +80,7 @@
                   'badge-warning': invoice.status === 'ISSUED' || invoice.status === 'DRAFT',
                   'badge-secondary': invoice.status === 'CANCELLED'
                 }">
-                  {{ invoice.status === 'PAID' ? 'Pagada' : (invoice.status === 'CANCELLED' ? 'Anulada' : 'Pendiente') }}
+                  {{ invoice.status === 'PARTIAL' ? 'Parcial' : invoice.status === 'DRAFT' ? 'Borrador' : invoice.status === 'PAID' ? 'Pagada' : (invoice.status === 'CANCELLED' ? 'Anulada' : 'Pendiente') }}
                 </span>
               </td>
               <td>
@@ -91,7 +91,7 @@
               <td>{{ new Date(invoice.issue_date).toLocaleDateString() }}</td>
               <td>
                 <div class="actions-cell">
-                  <button v-if="invoice.status !== 'PAID' && invoice.status !== 'CANCELLED'" class="btn-action btn-success" @click="openPaymentModal(invoice)" title="Registrar Pago">
+                  <button v-if="['ISSUED','PARTIAL'].includes(invoice.status)" class="btn-action btn-success" @click="openPaymentModal(invoice)" title="Registrar Pago">
                     <i class="fas fa-hand-holding-usd"></i>
                     <span>Pagar</span>
                   </button>
@@ -350,13 +350,13 @@
                 <div class="form-group mb-0">
                   <label>Estado de Pago:</label>
                   <select v-model="form.is_paid" class="form-control form-control-sm">
-                    <option :value="true">Pagado</option>
-                    <option :value="false">Pendiente (Borrador/Crédito)</option>
+                    <option :value="true">Registrar cobro</option>
+                    <option :value="false">A crédito</option>
                   </select>
                 </div>
                 <div class="form-group mb-0" v-if="form.is_paid">
                   <label>Método de Pago:</label>
-                  <select v-model="form.payment_method" class="form-control form-control-sm">
+                  <select v-model="form.payment_method" @change="form.payment_account_id = null" class="form-control form-control-sm">
                     <option value="CASH">Efectivo</option>
                     <option value="TRANSFER">Transferencia</option>
                     <option value="CARD">Tarjeta</option>
@@ -365,16 +365,15 @@
                 </div>
               </div>
 
-              <!-- Calculadora de Cambio si es Efectivo -->
-              <div v-if="form.is_paid && form.payment_method === 'CASH'" class="form-group mt-2">
-                <label>Monto Recibido (Calculadora de cambio):</label>
-                <div class="input-group">
-                  <span class="input-group-text">$</span>
-                  <input type="number" v-model.number="form.amount_received" class="form-control form-control-sm" placeholder="0" />
-                </div>
-                <small class="text-muted d-block mt-1" v-if="changeAmount > 0">
-                  Cambio a Devolver: <strong class="text-danger">{{ formatCOP(changeAmount) }}</strong>
-                </small>
+              <div v-if="form.is_paid && form.payment_method !== 'WALLET' && remainingTotalAfterWallet > 0">
+                <label>Cuenta de recaudo</label>
+                <select v-model="form.payment_account_id" class="form-control">
+                  <option :value="null">Seleccione la cuenta</option>
+                  <option v-for="a in accounts(form.payment_method)" :key="a.id" :value="a.id">{{ a.name || a.bank_name }}</option>
+                </select>
+                <label>Recibido o abono</label>
+                <input type="number" min="0.01" step="0.01" class="form-control" v-model.number="form.amount_received" :placeholder="String(remainingTotalAfterWallet)" />
+                <small>Aplicado {{ formatCOP(grandTotal - pending) }} · Cambio {{ formatCOP(changeAmount) }} · Saldo {{ formatCOP(pending) }}</small>
               </div>
             </div>
 
@@ -420,7 +419,7 @@
         <div class="modal-body" v-if="invoiceToPay">
           <p>Factura: <strong>{{ invoiceToPay.invoice_number }}</strong></p>
           <p>Cliente: <strong>{{ invoiceToPay.partner_name }}</strong></p>
-          <p class="mb-4">Monto a pagar: <strong class="text-success" style="font-size: 1.2rem;">{{ formatCOP(invoiceToPay.total_amount) }}</strong></p>
+          <p class="mb-4">Monto a pagar: <strong class="text-success" style="font-size: 1.2rem;">{{ formatCOP((invoiceToPay.balance_due ?? invoiceToPay.total_amount)) }}</strong></p>
           
           <div class="form-group">
             <label>Método de Pago:</label>
@@ -429,11 +428,17 @@
               <option value="TRANSFER">Transferencia / Banco</option>
               <option value="CARD">Tarjeta de Crédito/Débito</option>
               <!-- Show WALLET only if client has enough balance -->
-              <option v-if="paymentWallet && paymentWallet.balance >= invoiceToPay.total_amount" value="WALLET">
+              <option v-if="paymentWallet && paymentWallet.balance >= (invoiceToPay.balance_due ?? invoiceToPay.total_amount)" value="WALLET">
                 Monedero (Saldo: {{ formatCOP(paymentWallet.balance) }})
               </option>
             </select>
-            <small v-if="paymentWallet && paymentWallet.balance < invoiceToPay.total_amount" class="text-muted d-block mt-1">
+            <label>Valor del abono</label>
+            <input v-model.number="paymentForm.amount_paid" type="number" min="0.01" step="0.01" class="form-control" />
+            <select v-if="paymentForm.payment_method !== 'WALLET'" class="form-control" v-model="paymentForm.payment_account_id">
+              <option :value="null">Seleccione la cuenta</option>
+              <option v-for="a in accounts(paymentForm.payment_method)" :key="a.id" :value="a.id">{{ a.name || a.bank_name }}</option>
+            </select>
+            <small v-if="paymentWallet && paymentWallet.balance < (invoiceToPay.balance_due ?? invoiceToPay.total_amount)" class="text-muted d-block mt-1">
               * El cliente tiene saldo en monedero ({{ formatCOP(paymentWallet.balance) }}), pero no es suficiente para cubrir la factura.
             </small>
           </div>
@@ -470,7 +475,7 @@ export default {
       treasuryAccounts: { cash_accounts: [], bank_accounts: [] },
       loading: true,
       showForm: false,
-      submitting: false,
+      submitting: false, requestKey: null, paymentKey: null,
       error: null,
       searchQuery: '',
       form: {
@@ -480,7 +485,7 @@ export default {
         notes: '',
         is_paid: true,
         payment_method: 'CASH',
-        amount_received: null,
+        amount_received: null, payment_account_id: null,
         repair_id: null,
         items: []
       },
@@ -544,10 +549,8 @@ export default {
     currentCompany() {
       return this.$store.getters['company/getCompany'] || {}
     },
-    // ponytail: régimen SIMPLE/NO_RESPONSABLE = no responsable de IVA (DIAN). Evita divergencia factura↔asiento.
     isIvaResponsible() {
-      const r = (this.currentCompany.regimen || 'COMUN').toUpperCase()
-      return !['SIMPLE', 'NO_RESPONSABLE'].includes(r)
+      return this.currentCompany.regimen !== 'NO_RESPONSABLE'
     },
     companyId() {
       return this.currentCompany.id || 1
@@ -563,7 +566,7 @@ export default {
     vatTotal() {
       return this.form.items.reduce((sum, item) => {
         const sub = this.getItemSubtotal(item)
-        return sum + (sub * (item.tax_rate / 100))
+        return sum + Number((sub * (item.tax_rate / 100)).toFixed(2))
       }, 0)
     },
     grandTotal() {
@@ -576,6 +579,9 @@ export default {
     remainingTotalAfterWallet() {
       return this.grandTotal - this.walletAmountToApply;
     },
+    pending() {
+      return Math.max(0, this.remainingTotalAfterWallet - Number(this.form.amount_received ?? this.remainingTotalAfterWallet))
+    },
     changeAmount() {
       if (!this.form.amount_received || this.form.amount_received <= this.remainingTotalAfterWallet) return 0;
       return this.form.amount_received - this.remainingTotalAfterWallet;
@@ -583,6 +589,14 @@ export default {
   },
   methods: {
     formatCOP,
+    accounts(method) {
+      const rows = method === 'CASH' ? this.treasuryAccounts.cash_accounts : this.treasuryAccounts.bank_accounts
+      return (rows || []).filter(a => a.is_active !== false)
+    },
+    receipt(data) {
+      const state = {PARTIAL:'Abono registrado', PAID:'Pagada', ISSUED:'A crédito'}[data.status] || data.status
+      alert(state + ' · Recibido ' + formatCOP(data.amount_received || 0) + ' · Aplicado acumulado ' + formatCOP(Number(data.total_amount) - Number(data.balance_due)) + ' · Cambio ' + formatCOP(data.change_due || 0) + ' · Saldo ' + formatCOP(data.balance_due || 0))
+    },
     async loadInvoices() {
       try {
         const response = await api.get('/api/v1/invoicing/', {
@@ -710,10 +724,11 @@ export default {
       this.form.partner_id = '';
       this.form.is_paid = true;
       this.form.payment_method = 'CASH';
-      this.form.amount_received = null;
+      this.form.amount_received = null; this.form.payment_account_id = null; this.form.repair_id = null; this.requestKey = null;
       this.error = null;
     },
     async openPOS() {
+      if (this.submitting) return
       if (!this.form.partner_id) {
         alert("Por favor, seleccione un Cliente/Proveedor antes de generar la factura.");
         return;
@@ -723,42 +738,27 @@ export default {
         return;
       }
 
+      const paymentAccountType = this.form.payment_method === 'CASH' ? 'CASH' : 'BANK'
+      const paymentAccountId = this.form.payment_account_id
+      if (this.form.is_paid && this.form.payment_method !== 'WALLET' && this.remainingTotalAfterWallet > 0 && !paymentAccountId) return alert('Seleccione la cuenta de recaudo')
       this.submitting = true
+      this.requestKey ||= crypto.randomUUID()
       this.error = null
-      
-      // Auto-assign account logic exactly like the POS modal would do
-      let paymentAccountType = null;
-      let paymentAccountId = null;
-      
-      if (this.form.is_paid && this.form.payment_method !== 'CREDIT') {
-        if (this.form.payment_method === 'CASH') {
-          if (this.treasuryAccounts.cash_accounts?.length > 0) {
-            paymentAccountType = 'CASH';
-            paymentAccountId = this.treasuryAccounts.cash_accounts[0].id;
-          }
-        } else {
-          if (this.treasuryAccounts.bank_accounts?.length > 0) {
-            paymentAccountType = 'BANK';
-            paymentAccountId = this.treasuryAccounts.bank_accounts[0].id;
-          }
-        }
-      }
-
       try {
         const payload = {
           invoice_type: this.form.invoice_type,
           partner_id: parseInt(this.form.partner_id),
-          issue_date: new Date(this.form.issue_date).toISOString(),
-          total_amount: this.grandTotal,
+          issue_date: new Date(this.form.issue_date + 'T12:00:00-05:00').toISOString(),
+          total_amount: Number(this.grandTotal.toFixed(2)), status: "ISSUED",
           
           is_paid: this.form.is_paid,
           payment_method: this.form.is_paid ? this.form.payment_method : 'CREDIT',
-          amount_paid: this.form.is_paid ? this.grandTotal : 0,
+          amount_paid: this.form.is_paid ? Number(this.form.amount_received ?? (this.form.payment_method === 'WALLET' ? this.grandTotal : this.remainingTotalAfterWallet)).toFixed(2) : 0,
           payment_account_type: paymentAccountType,
           payment_account_id: paymentAccountId,
-          wallet_amount_applied: this.walletAmountToApply,
+          wallet_amount_applied: this.form.payment_method === 'WALLET' && this.form.is_paid ? 0 : this.walletAmountToApply,
           repair_id: this.form.repair_id,
-          reference: `Factura Venta INV-${Date.now()}`,
+          reference: this.requestKey,
 
           items: this.form.items.map(item => {
             let desc = item.description || '';
@@ -780,17 +780,18 @@ export default {
           unit_price: item.unit_price,
           discount: item.discount,
           tax_rate: item.tax_rate || 0,
-          tax_amount: tax_amt,
-          line_total: sub + tax_amt,
+          tax_amount: tax_amt.toFixed(2),
+          line_total: (sub + tax_amt).toFixed(2),
           assembly_group_id: item.assembly_group_id || null,
           serial_number: item.serial_number || null
         }
           })
         }
-        await api.post('/api/v1/invoicing/with-items/', payload, {
-          params: { company_id: this.companyId }
+        const { data } = await api.post('/api/v1/invoicing/with-items/', payload, {
+          params: { company_id: this.companyId }, headers: {'Idempotency-Key': this.requestKey}
         })
-        
+        this.receipt(data)
+        this.requestKey = null
         this.closeForm()
         await this.loadInvoices()
         await this.loadTreasuryAccounts()
@@ -843,12 +844,14 @@ export default {
       this.$router.push('/partners/new?redirect=/invoicing');
     },
     async confirmCancelInvoice(invoice) {
-      const message = `¡ADVERTENCIA! Anular la factura ${invoice.invoice_number} revertirá el stock de inventario y generará un asiento contable de reversión. ¿Desea continuar?`
+      const message = `¿Anular la factura ${invoice.invoice_number}?`
       if (!confirm(message)) return
 
+      const recover = invoice.status !== 'DRAFT' && confirm('¿Se recuperaron físicamente todos los artículos de esta factura?')
+      const refund = Number(invoice.amount_received) > 0 && confirm('¿Confirma el reembolso de los fondos recibidos? Si elige cancelar, quedarán como saldo a favor.')
       try {
         await api.post(`/api/v1/invoicing/${invoice.id}/cancel`, null, {
-          params: { company_id: this.companyId }
+          params: { company_id: this.companyId, recover, refund }
         })
         alert('Factura anulada con éxito')
         await this.loadInvoices()
@@ -859,7 +862,7 @@ export default {
     },
     async openPaymentModal(invoice) {
       this.invoiceToPay = invoice;
-      this.paymentForm = { payment_method: 'CASH', payment_account_id: null };
+      this.paymentForm = { payment_method: 'CASH', payment_account_id: null, amount_paid: Number(invoice.balance_due ?? invoice.total_amount) }; this.paymentKey = crypto.randomUUID();
       this.paymentWallet = null;
       this.showPaymentModal = true;
       await this.fetchWalletForPayment();
@@ -869,7 +872,7 @@ export default {
       this.invoiceToPay = null;
     },
     async fetchWalletForPayment() {
-      if (!this.invoiceToPay) return;
+      if (!this.invoiceToPay || this.submittingPayment) return;
       try {
         const response = await api.get('/api/v1/wallet/', {
           params: { company_id: this.companyId }
@@ -881,13 +884,14 @@ export default {
       }
     },
     async confirmPayment() {
-      if (!this.invoiceToPay) return;
+      if (!this.invoiceToPay || this.submittingPayment) return;
+      if (this.paymentForm.payment_method !== 'WALLET' && !this.paymentForm.payment_account_id) return alert('Seleccione la cuenta')
       this.submittingPayment = true;
       try {
-        await api.post(`/api/v1/invoicing/${this.invoiceToPay.id}/pay`, this.paymentForm, {
-          params: { company_id: this.companyId }
-        });
-        alert('Pago registrado correctamente');
+        const {data} = await api.post(`/api/v1/invoicing/${this.invoiceToPay.id}/pay`, this.paymentForm, {
+          params: { company_id: this.companyId }, headers: {'Idempotency-Key':this.paymentKey}
+        })
+        this.receipt(data)
         this.closePaymentModal();
         await this.loadInvoices();
         await this.loadTreasuryAccounts();
@@ -953,7 +957,7 @@ export default {
               product_id: item.product_id,
               description: item.description,
               quantity: item.quantity,
-              unit_price: Number(item.unit_cost),
+              unit_price: repair.warranty_applied || item.warranty_status === 'IN_WARRANTY' ? 0 : Number(item.unit_cost),
               discount: Number(item.discount) || 0,
               // ponytail: respetar tax_rate guardado en la reparación (0). IVA opcional vía checkbox en el detalle.
               tax_rate: tr,

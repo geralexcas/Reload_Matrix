@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from app.api.v1.accounting_request import financial_request
+from fastapi import Header, APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from decimal import Decimal
@@ -98,6 +99,7 @@ def deposit_to_wallet(
     company_dep: company_model.Company = Depends(verify_company_membership),
     db: Session = Depends(get_db),
     current_user: user_model.User = Depends(require_permission("wallet", "deposit")),
+    idempotency_key: str | None = Header(default=None, max_length=120),
 ):
     db_company = (
         db.query(company_model.Company)
@@ -109,9 +111,12 @@ def deposit_to_wallet(
 
     service = wallet_service.WalletService(db)
     try:
-        result = service.deposit(wallet_id, amount, description, company_id, current_user.id, account_type, account_id)
-        db.commit()
-        return result
+        return financial_request(
+            db, company_id, current_user.id, "wallet.deposit_to_wallet", idempotency_key,
+            [wallet_id, str(amount), description, account_type, account_id],
+            lambda: service.deposit(wallet_id, amount, description, company_id, current_user.id, account_type, account_id),
+            wallet_schema.WalletTransactionResponse,
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -131,6 +136,7 @@ def withdraw_from_wallet(
     company_dep: company_model.Company = Depends(verify_company_membership),
     db: Session = Depends(get_db),
     current_user: user_model.User = Depends(require_permission("wallet", "withdraw")),
+    idempotency_key: str | None = Header(default=None, max_length=120),
 ):
     db_company = (
         db.query(company_model.Company)
@@ -142,9 +148,12 @@ def withdraw_from_wallet(
 
     service = wallet_service.WalletService(db)
     try:
-        result = service.withdraw(wallet_id, amount, description, company_id, current_user.id, account_type, account_id)
-        db.commit()
-        return result
+        return financial_request(
+            db, company_id, current_user.id, "wallet.withdraw_from_wallet", idempotency_key,
+            [wallet_id, str(amount), description, account_type, account_id],
+            lambda: service.withdraw(wallet_id, amount, description, company_id, current_user.id, account_type, account_id),
+            wallet_schema.WalletTransactionResponse,
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 

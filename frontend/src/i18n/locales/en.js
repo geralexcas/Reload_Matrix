@@ -1,4 +1,7 @@
 export default {
+  accountingAudit: { title: "Accounting audit and control center",
+    states: { queued: 'Queued', running: 'Running', complete: 'Complete', partial: 'Partial', failed: 'Failed', ok: 'Passed', incomplete: 'Missing evidence', no_data: 'No data', not_applicable: 'Not applicable', critical: 'Critical', warning: 'Warning', open: 'Open', review: 'Under review', pending: 'Pending verification', justified: 'Justified', resolved: 'Resolved' }
+  },
   app: {
     name: 'Business Management System',
     welcome: 'Welcome',
@@ -40,7 +43,7 @@ export default {
     patrimonio: 'Equity',
     estadoResultados: 'Income Statement',
     balanceGeneral: 'Balance Sheet',
-    formulario350: 'Form 350',
+    formulario350: 'Withholding ledger',
   },
   purchases: {
     title: 'Purchases',
@@ -177,31 +180,6 @@ export default {
     sent: 'Sent',
     accepted: 'Accepted',
     rejected: 'Rejected',
-  },
-  accounting: {
-    title: 'Accounting',
-    createEntry: 'Create Entry',
-    debit: 'Debit',
-    credit: 'Credit',
-    accountCode: 'Code',
-    accountName: 'Account Name',
-    accountType: 'Account Type',
-    postEntry: 'Post Entry',
-    balance: 'Balance',
-    assets: 'Assets',
-    liabilities: 'Liabilities',
-    equity: 'Equity',
-    revenue: 'Revenue',
-    expenses: 'Expenses',
-    costs: 'Costs',
-    netIncome: 'Net Income',
-    grossProfit: 'Gross Profit',
-    initialBalance: 'Initial Balance',
-    finalBalance: 'Final Balance',
-    debits: 'Debits',
-    credits: 'Credits',
-    balanced: 'Balanced',
-    notBalanced: 'Not Balanced',
   },
   repair: {
     title: 'Repairs',

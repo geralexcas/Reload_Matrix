@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, ForeignKey, DateTime, Boolean
+from sqlalchemy import UniqueConstraint, Column, Integer, ForeignKey, DateTime, Boolean
 from sqlalchemy.sql import func
 from app.core.database import Base
 
@@ -6,6 +6,7 @@ from app.core.database import Base
 class FiscalPeriod(Base):
     __tablename__ = "fiscal_periods"
 
+    __table_args__ = (UniqueConstraint("company_id", "id", name="uq_period_company_id"),)
     id = Column(Integer, primary_key=True, index=True)
     company_id = Column(Integer, ForeignKey("companies.id"), nullable=False, index=True)
     start_date = Column(DateTime(timezone=True), nullable=False)

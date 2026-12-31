@@ -310,7 +310,7 @@ export default {
   created() {
     this.loadChartOfAccounts()
   },
-  beforeDestroy() {
+  beforeUnmount() {
     clearTimeout(this.searchTimeout)
   }
 }

@@ -10,7 +10,7 @@ class Company(Base):
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(255), nullable=False)
     nit = Column(
-        String(20), unique=True, nullable=False, index=True
+        String(20), unique=True, nullable=True, index=True
     )  # Colombian Tax ID
     dv = Column(String(1), nullable=False)  # Verification digit
     legal_representative = Column(String(255), nullable=False)

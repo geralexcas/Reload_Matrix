@@ -160,7 +160,7 @@ class WalletService:
                 company_id=company_id,
                 user_id=user_id,
                 skip_journal_entry=True,
-                commit=commit,
+                commit=False,
             )
             
             if je and t_tx:
@@ -269,7 +269,7 @@ class WalletService:
                 company_id=company_id,
                 user_id=user_id,
                 skip_journal_entry=True,
-                commit=commit,
+                commit=False,
             )
             
             if je and t_tx:

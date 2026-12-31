@@ -43,6 +43,9 @@
               <span class="nav-icon">📊</span>
               <span>Resumen</span>
             </router-link>
+            <router-link to="/accounting/audit" class="nav-item nav-sub" active-class="active">
+              <span>{{ $t("accountingAudit.title") }}</span>
+            </router-link>
             <router-link to="/accounting/libro-mayor" class="nav-item nav-sub" active-class="active">
               <span class="nav-icon">📖</span>
               <span>Libro Mayor</span>

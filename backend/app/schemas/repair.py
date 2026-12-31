@@ -1,3 +1,4 @@
+from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 from typing import Optional, List
 from datetime import datetime
@@ -135,6 +136,8 @@ class RepairOrderCreate(RepairOrderBase):
 
 # Repair Item Schema
 class RepairItemBase(BaseModel):
+    item_type: Optional[Literal["CUSTODY","PART","LABOR","EXTERNAL"]] = None
+    actual_cost: Optional[Decimal] = Field(None, ge=0)
     description: str = Field(..., max_length=255)
     serial_number: Optional[str] = Field(None, max_length=100)
     model: Optional[str] = Field(None, max_length=100)
@@ -178,6 +181,9 @@ class RepairItemCreate(RepairItemBase):
 
 
 class RepairItemResponse(BaseModel):
+    item_type: Optional[str] = None
+    actual_cost: Optional[Decimal] = None
+    consumed_quantity: Optional[Decimal] = None
     id: int
     repair_order_id: int
     description: Optional[str] = None

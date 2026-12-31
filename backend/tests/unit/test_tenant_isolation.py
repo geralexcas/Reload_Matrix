@@ -358,6 +358,19 @@ class TestRLSBypassBlocked:
 
         # As tenant A, run a RAW SQL SELECT (bypasses the ORM auto-filter).
         current_tenant_id.set(test_company.id)
+        # Un superusuario ignora RLS incluso con FORCE. Usar un rol
+        # transaccional sin privilegios para comprobar la política.
+        bypass = db_session.execute(text(
+            "SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user"
+        )).scalar_one()
+        if bypass:
+            from uuid import uuid4
+            role = "test_rls_" + uuid4().hex
+            db_session.execute(text(f"CREATE ROLE {role} NOLOGIN NOSUPERUSER NOBYPASSRLS"))
+            db_session.execute(text(f"GRANT USAGE ON SCHEMA public TO {role}"))
+            db_session.execute(text(f"GRANT SELECT ON products TO {role}"))
+            db_session.execute(text(f"SET LOCAL ROLE {role}"))
+            assert db_session.execute(text("SELECT current_user")).scalar_one() == role
         rows = db_session.execute(text("SELECT company_id FROM products")).fetchall()
         # RLS must filter out company B's rows even though the ORM filter
         # was bypassed by raw SQL.

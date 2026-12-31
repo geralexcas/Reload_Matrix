@@ -1,4 +1,7 @@
 from sqlalchemy.orm import Session
+from decimal import Decimal
+from app.services import note_ledger
+from app.services.accounting_integrity import lock_company
 from typing import List, Optional
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -16,6 +19,7 @@ class CreditDebitNoteService:
     def create_note(
         self, note_data: CreditDebitNoteCreate, company_id: int, user_id: int, commit: bool = False
     ) -> CreditDebitNote:
+        lock_company(self.db, company_id)
         invoice = (
             self.db.query(Invoice)
             .filter(
@@ -30,6 +34,7 @@ class CreditDebitNoteService:
         if invoice.estado_dian != "ACEPTADO":
             raise ValueError("Can only create notes for invoices accepted by DIAN")
 
+        ledger = note_ledger.prepare(self.db, invoice, note_data)
         prefix = "NC" if note_data.note_type == "CREDIT" else "ND"
         count = (
             self.db.query(CreditDebitNote)
@@ -43,7 +48,7 @@ class CreditDebitNoteService:
             original_invoice_id=note_data.original_invoice_id,
             note_type=note_data.note_type,
             reason=note_data.reason,
-            amount=float(note_data.amount),
+            amount=note_data.amount, ledger=ledger,
             note_number=note_number,
             estado_dian="BORRADOR",
         )

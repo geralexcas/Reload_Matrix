@@ -404,11 +404,7 @@ class TreasuryService:
         else:
             raise ValueError("Invalid account type")
 
-        if commit:
-            self.db.commit()
-            self.db.refresh(account)
-        else:
-            self.db.flush()
+        self.db.flush()
 
         tx = TreasuryTransaction(
             company_id=company_id,
@@ -501,11 +497,7 @@ class TreasuryService:
                 ],
             )
 
-        if commit:
-            self.db.commit()
-            self.db.refresh(account)
-        else:
-            self.db.flush()
+        self.db.flush()
 
         tx = TreasuryTransaction(
             company_id=company_id,
@@ -545,6 +537,7 @@ class TreasuryService:
         reference: str,
         company_id: int,
         user_id: Optional[int] = None,
+        commit: bool = True,
     ) -> List[TreasuryTransaction]:
         if amount <= 0:
             raise ValueError("El monto de la transferencia debe ser mayor a cero")
@@ -602,7 +595,7 @@ class TreasuryService:
                 ],
             )
 
-        self.db.commit()
+        self.db.flush()
         self.db.refresh(from_account)
         self.db.refresh(to_account)
 
@@ -636,7 +629,9 @@ class TreasuryService:
             created_by=user_id,
         )
         self.db.add(tx_in)
-        self.db.commit()
+        self.db.flush()
+        if commit:
+            self.db.commit()
         self.db.refresh(tx_out)
         self.db.refresh(tx_in)
         return [tx_out, tx_in]
@@ -684,7 +679,7 @@ class TreasuryService:
                 ],
             )
 
-        self.db.commit()
+        self.db.flush()
         self.db.refresh(account)
 
         tx = TreasuryTransaction(
@@ -747,7 +742,7 @@ class TreasuryService:
                 ],
             )
 
-        self.db.commit()
+        self.db.flush()
         self.db.refresh(account)
 
         tx = TreasuryTransaction(
@@ -813,7 +808,7 @@ class TreasuryService:
                 ],
             )
 
-        self.db.commit()
+        self.db.flush()
         self.db.refresh(account)
 
         tx = TreasuryTransaction(
@@ -888,7 +883,7 @@ class TreasuryService:
             account = self.get_bank_account_by_id(check.bank_account_id, company_id)
             if account:
                 account.current_balance += check.amount
-                self.db.commit()
+                self.db.flush()
                 self.db.refresh(account)
 
                 je = None
@@ -960,7 +955,7 @@ class TreasuryService:
             account = self.get_bank_account_by_id(check.bank_account_id, company_id)
             if account:
                 account.current_balance += check.amount
-                self.db.commit()
+                self.db.flush()
                 self.db.refresh(account)
 
                 je = None
@@ -1067,6 +1062,7 @@ class TreasuryService:
                     account_type_detail=ba.account_type,
                     balance=ba.current_balance,
                     currency=ba.currency,
+                    linked_account_id=ba.linked_account_id,
                 )
             )
             total_banks += ba.current_balance
@@ -1084,6 +1080,7 @@ class TreasuryService:
                     account_type_detail=ca.account_type,
                     balance=ca.current_balance,
                     currency=ca.currency,
+                    linked_account_id=ca.linked_account_id,
                 )
             )
             total_cash += ca.current_balance

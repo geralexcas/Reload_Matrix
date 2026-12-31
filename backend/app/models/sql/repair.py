@@ -75,6 +75,9 @@ class RepairOrder(Base):
 
 
 class RepairItem(Base):
+    item_type = Column(String(24))
+    actual_cost = Column(Numeric(15,2))
+    consumed_quantity = Column(Numeric(15,2))
     __tablename__ = "repair_items"
 
     id = Column(Integer, primary_key=True, index=True)

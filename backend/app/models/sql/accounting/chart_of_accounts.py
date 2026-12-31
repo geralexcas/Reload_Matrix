@@ -16,6 +16,7 @@ from app.core.database import Base
 class ChartOfAccounts(Base):
     __tablename__ = "chart_of_accounts"
     __table_args__ = (
+        UniqueConstraint("company_id", "id", name="uq_chart_company_id"),
         UniqueConstraint("code", "company_id", name="uq_chart_code_company"),
     )
 

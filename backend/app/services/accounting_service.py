@@ -3,13 +3,15 @@ from sqlalchemy import and_, func as sql_func
 from typing import List, Optional, Dict, Any
 from datetime import datetime, timezone
 from decimal import Decimal
-from datetime import date, time
+from datetime import date, time, timedelta
+from app.services.accounting_integrity import BOGOTA
+from app.services.fiscal_rules import cutoff_day
 
 from app.models.sql.accounting.chart_of_accounts import ChartOfAccounts
 from app.models.sql.accounting.journal_entry import JournalEntry
 from app.models.sql.accounting.journal_entry_line import JournalEntryLine
 from app.models.sql import company as company_model
-from app.models.sql.fiscal_period import FiscalPeriod
+from app.services.accounting_integrity import require_period, validate_lines
 from app.models.sql.invoicing import Invoice, InvoiceItem
 from app.models.sql.purchases import Purchase
 from app.models.sql.partners import Partner
@@ -102,13 +104,7 @@ class AccountingService:
     def create_journal_entry_with_lines(
         self, je_with_lines: co_schema.JournalEntryWithLinesCreate, company_id: int, commit: bool = False
     ) -> JournalEntry:
-        # Validate balance before creating any records
-        total_debits = sum(line.debit_amount for line in je_with_lines.lines)
-        total_credits = sum(line.credit_amount for line in je_with_lines.lines)
-        if total_debits != total_credits:
-            raise ValueError(
-                f"Journal entry must be balanced (debits={total_debits} != credits={total_credits})"
-            )
+        validate_lines(self.db, company_id, je_with_lines.lines)
 
         if je_with_lines.reference:
             existing = self.db.query(JournalEntry).filter(
@@ -118,25 +114,7 @@ class AccountingService:
             if existing:
                 raise ValueError(f"Ya existe un asiento con la referencia '{je_with_lines.reference}'")
 
-        # Create the journal entry
-        # Verify entry date falls within an open fiscal period
-        fp = (
-            self.db.query(FiscalPeriod)
-            .filter(
-                FiscalPeriod.company_id == company_id,
-                FiscalPeriod.start_date <= je_with_lines.entry_date,
-                FiscalPeriod.end_date >= je_with_lines.entry_date,
-            )
-            .first()
-        )
-        any_periods = self.db.query(FiscalPeriod).filter(FiscalPeriod.company_id == company_id).first()
-        if any_periods is not None:
-            if fp is None:
-                raise ValueError("No fiscal period defined for the entry date")
-            if fp.is_closed:
-                raise ValueError("Fiscal period is closed for the entry date")
-        elif fp is not None and fp.is_closed:
-            raise ValueError("Fiscal period is closed for the entry date")
+        require_period(self.db, company_id, je_with_lines.entry_date)
         db_je = JournalEntry(
             entry_date=je_with_lines.entry_date,
             description=je_with_lines.description,
@@ -225,6 +203,7 @@ class AccountingService:
 
         # Create the new journal entry
         reverse_date = datetime.now(timezone.utc)
+        require_period(self.db, company_id, reverse_date)
         reverse_je = JournalEntry(
             entry_date=reverse_date,
             description=description or f"Reversión de asiento: {original_je.description}",
@@ -244,23 +223,6 @@ class AccountingService:
                 description=f"Reversión: {line.description}",
             )
             self.db.add(reverse_line)
-
-        # Verify reversal date falls within an open fiscal period
-        fp = (
-            self.db.query(FiscalPeriod)
-            .filter(
-                FiscalPeriod.company_id == company_id,
-                FiscalPeriod.start_date <= reverse_date,
-                FiscalPeriod.end_date >= reverse_date,
-            )
-            .first()
-        )
-        any_periods = self.db.query(FiscalPeriod).filter(FiscalPeriod.company_id == company_id).first()
-        if any_periods is not None:
-            if fp is None:
-                raise ValueError("No fiscal period defined for the reversal date")
-            if fp.is_closed:
-                raise ValueError("Cannot reverse entry: the fiscal period is closed")
 
         if commit:
             self.db.commit()
@@ -323,38 +285,14 @@ class AccountingService:
             if db_je.is_posted:
                 raise ValueError("Journal entry is already posted and cannot be posted again")
 
-            # Verify entry date falls within an open fiscal period
-            fp = (
-                self.db.query(FiscalPeriod)
-                .filter(
-                    FiscalPeriod.company_id == company_id,
-                    FiscalPeriod.start_date <= db_je.entry_date,
-                    FiscalPeriod.end_date >= db_je.entry_date,
-                )
-                .first()
-            )
-            # If company has any fiscal periods defined, require entry date to fall within an OPEN period
-            any_periods = self.db.query(FiscalPeriod).filter(FiscalPeriod.company_id == company_id).first()
-            if any_periods is not None:
-                if fp is None:
-                    raise ValueError("No fiscal period defined for the entry date")
-                if fp.is_closed:
-                    raise ValueError("Fiscal period is closed for the entry date")
-            elif fp is not None and fp.is_closed:
-                raise ValueError("Fiscal period is closed for the entry date")
-
+            require_period(self.db, company_id, db_je.entry_date)
             lines = (
                 self.db.query(JournalEntryLine)
                 .filter(JournalEntryLine.journal_entry_id == je_id)
                 .all()
             )
 
-            sum_debits = sum((line.debit_amount for line in lines), Decimal("0.00"))
-            sum_credits = sum((line.credit_amount for line in lines), Decimal("0.00"))
-
-            if sum_debits != sum_credits:
-                raise ValueError("Journal entry must be balanced (debits = credits)")
-
+            validate_lines(self.db, company_id, lines)
             db_je.is_posted = True
 
             from app.models.sql.accounting.bank_account import BankAccount
@@ -540,10 +478,10 @@ class AccountingService:
         ]
         
         if date_from:
-            date_filter.append(JournalEntry.entry_date >= date_from)
+            date_filter.append(JournalEntry.entry_date >= datetime.combine(cutoff_day(date_from),time.min,BOGOTA))
         if date_to:
-            end_of_day = date_to.replace(hour=23, minute=59, second=59)
-            date_filter.append(JournalEntry.entry_date <= end_of_day)
+            end_of_day = datetime.combine(cutoff_day(date_to)+timedelta(days=1),time.min,BOGOTA)
+            date_filter.append(JournalEntry.entry_date < end_of_day)
 
         result_accounts = []
         total_debit_balance = Decimal("0.00")
@@ -646,10 +584,10 @@ class AccountingService:
 
         date_filter = []
         if date_from:
-            date_filter.append(JournalEntry.entry_date >= date_from)
+            date_filter.append(JournalEntry.entry_date >= datetime.combine(cutoff_day(date_from),time.min,BOGOTA))
         if date_to:
-            end_of_day = date_to.replace(hour=23, minute=59, second=59)
-            date_filter.append(JournalEntry.entry_date <= end_of_day)
+            end_of_day = datetime.combine(cutoff_day(date_to)+timedelta(days=1),time.min,BOGOTA)
+            date_filter.append(JournalEntry.entry_date < end_of_day)
 
         result_accounts = []
         grand_total_debits = Decimal("0.00")
@@ -824,123 +762,8 @@ class AccountingService:
         date_from: Optional[datetime] = None,
         date_to: Optional[datetime] = None,
     ) -> Dict[str, Any]:
-        """
-        Genera el Libro de Ventas según normativa colombiana (Art. 1.6.1.4.10 ET).
-        Registra todas las facturas de venta con desglose de IVA, retenciones.
-        """
-        company = (
-            self.db.query(company_model.Company)
-            .filter(company_model.Company.id == company_id)
-            .first()
-        )
-        if not company:
-            return {"error": "Company not found"}
-
-        date_filter = [Invoice.invoice_type == "SALE", Invoice.company_id == company_id]
-        if date_from:
-            date_filter.append(Invoice.issue_date >= date_from)
-        if date_to:
-            date_filter.append(Invoice.issue_date <= date_to)
-
-        invoices = (
-            self.db.query(Invoice)
-            .options(joinedload(Invoice.partner))
-            .filter(and_(*date_filter))
-            .all()
-        )
-        invoices = list({inv.id: inv for inv in invoices}.values())
-
-        entries = []
-        total_base_iva_19 = Decimal("0.00")
-        total_iva_19 = Decimal("0.00")
-        total_base_iva_5 = Decimal("0.00")
-        total_iva_5 = Decimal("0.00")
-        total_base_no_iva = Decimal("0.00")
-        total_iva = Decimal("0.00")
-        total_retencion_iva = Decimal("0.00")
-        total_retencion_fuente = Decimal("0.00")
-        total_facturas = Decimal("0.00")
-
-        for inv in invoices:
-            taxes = self._get_invoice_tax_breakdown(inv)
-
-            retencion_fuente = Decimal("0.00")
-            retencion_iva = Decimal("0.00")
-
-            if inv.partner and inv.partner.responsibility_fiscal == "AGENTE RETENEDOR":
-                if taxes["iva_19"] > 0 or taxes["iva_5"] > 0:
-                    base_gravable = taxes["base_iva_19"] + taxes["base_iva_5"]
-                    from app.core.config import settings
-                    uvt_daily_threshold = Decimal(str(settings.UVT_VALUE * 27))
-                    if base_gravable >= uvt_daily_threshold:
-                        retencion_fuente = base_gravable * Decimal("0.025")
-                    retencion_iva = taxes["total_iva"] * Decimal("0.15")
-
-            total_invoice = (
-                taxes["base_iva_19"]
-                + taxes["base_iva_5"]
-                + taxes["base_no_iva"]
-                + taxes["total_iva"]
-                - retencion_fuente
-                - retencion_iva
-            )
-
-            partner_name = inv.partner.name if inv.partner else "N/A"
-            partner_nit = inv.partner.nit if inv.partner else None
-            partner_resp = inv.partner.responsibility_fiscal if inv.partner else None
-
-            entries.append(
-                {
-                    "invoice_id": inv.id,
-                    "invoice_number": inv.invoice_number,
-                    "invoice_date": inv.issue_date,
-                    "partner_nit": partner_nit,
-                    "partner_name": partner_name,
-                    "partner_responsibility": partner_resp,
-                    "base_iva_19": taxes["base_iva_19"],
-                    "iva_19": taxes["iva_19"],
-                    "base_iva_5": taxes["base_iva_5"],
-                    "iva_5": taxes["iva_5"],
-                    "base_no_iva": taxes["base_no_iva"],
-                    "total_iva": taxes["total_iva"],
-                    "base_retencion": taxes["base_iva_19"] + taxes["base_iva_5"],
-                    "retencion_iva": retencion_iva,
-                    "retencion_fuente": retencion_fuente,
-                    "total_invoice": total_invoice,
-                    "estado_dian": inv.estado_dian,
-                }
-            )
-
-            total_base_iva_19 += taxes["base_iva_19"]
-            total_iva_19 += taxes["iva_19"]
-            total_base_iva_5 += taxes["base_iva_5"]
-            total_iva_5 += taxes["iva_5"]
-            total_base_no_iva += taxes["base_no_iva"]
-            total_iva += taxes["total_iva"]
-            total_retencion_iva += retencion_iva
-            total_retencion_fuente += retencion_fuente
-            total_facturas += total_invoice
-
-        return {
-            "company_id": company_id,
-            "company_name": company.name,
-            "company_nit": company.nit,
-            "date_from": date_from,
-            "date_to": date_to,
-            "entries": entries,
-            "totals": {
-                "total_base_iva_19": total_base_iva_19,
-                "total_iva_19": total_iva_19,
-                "total_base_iva_5": total_base_iva_5,
-                "total_iva_5": total_iva_5,
-                "total_base_no_iva": total_base_no_iva,
-                "total_iva": total_iva,
-                "total_retencion_iva": total_retencion_iva,
-                "total_retencion_fuente": total_retencion_fuente,
-                "total_facturas": total_facturas,
-                "num_facturas": len(entries),
-            },
-        }
+        from app.services.fiscal_reports import book
+        return book(self,company_id,True,date_from,date_to)
 
     def get_libro_compras(
         self,
@@ -948,199 +771,8 @@ class AccountingService:
         date_from: Optional[datetime] = None,
         date_to: Optional[datetime] = None,
     ) -> Dict[str, Any]:
-        """
-        Genera el Libro de Compras según normativa colombiana (Art. 1.6.1.4.10 ET).
-        Registra todas las facturas de compra con desglose de IVA soportado, retenciones.
-        """
-        company = (
-            self.db.query(company_model.Company)
-            .filter(company_model.Company.id == company_id)
-            .first()
-        )
-        if not company:
-            return {"error": "Company not found"}
-
-        date_filter = [
-            Invoice.invoice_type == "PURCHASE",
-            Invoice.company_id == company_id,
-        ]
-        if date_from:
-            date_filter.append(sql_func.date(Invoice.issue_date) >= date_from.date())
-        if date_to:
-            date_filter.append(sql_func.date(Invoice.issue_date) <= date_to.date())
-
-        invoices = (
-            self.db.query(Invoice)
-            .options(joinedload(Invoice.partner))
-            .filter(and_(*date_filter))
-            .all()
-        )
-        invoices = list({inv.id: inv for inv in invoices}.values())
-
-        p_date_filter = [
-            Purchase.company_id == company_id,
-        ]
-        if date_from:
-            p_date_filter.append(sql_func.date(Purchase.purchase_date) >= date_from.date())
-        if date_to:
-            p_date_filter.append(sql_func.date(Purchase.purchase_date) <= date_to.date())
-
-        dedicated_purchases = (
-            self.db.query(Purchase)
-            .options(joinedload(Purchase.partner))
-            .filter(and_(*p_date_filter))
-            .all()
-        )
-        dedicated_purchases = list({pur.id: pur for pur in dedicated_purchases}.values())
-
-        je_date_filter = [
-            JournalEntry.company_id == company_id,
-            JournalEntry.reference.like("SI-%"),
-            JournalEntry.is_posted == True
-        ]
-        if date_from:
-            je_date_filter.append(sql_func.date(JournalEntry.entry_date) >= date_from.date())
-        if date_to:
-            je_date_filter.append(sql_func.date(JournalEntry.entry_date) <= date_to.date())
-            
-        initial_stock_jes = (
-            self.db.query(JournalEntry)
-            .options(joinedload(JournalEntry.lines))
-            .filter(and_(*je_date_filter))
-            .all()
-        )
-        initial_stock_jes = list({je.id: je for je in initial_stock_jes}.values())
-
-        all_purchases = invoices + dedicated_purchases
-        entries = []
-        total_base_iva_19 = Decimal("0.00")
-        total_iva_19 = Decimal("0.00")
-        total_base_iva_5 = Decimal("0.00")
-        total_iva_5 = Decimal("0.00")
-        total_base_no_iva = Decimal("0.00")
-        total_iva = Decimal("0.00")
-        total_retencion_iva = Decimal("0.00")
-        total_retencion_fuente = Decimal("0.00")
-        total_facturas = Decimal("0.00")
-
-        for inv in all_purchases:
-            taxes = self._get_invoice_tax_breakdown(inv)
-
-            retencion_fuente = Decimal("0.00")
-            retencion_iva = Decimal("0.00")
-
-            if company.regimen in ("COMUN", "ESPECIAL"):
-                if taxes["iva_19"] > 0 or taxes["iva_5"] > 0:
-                    base_gravable = taxes["base_iva_19"] + taxes["base_iva_5"]
-                    from app.core.config import settings
-                    uvt_daily_threshold = Decimal(str(settings.UVT_VALUE * 27))
-                    if base_gravable >= uvt_daily_threshold:
-                        retencion_fuente = base_gravable * Decimal("0.025")
-                    retencion_iva = taxes["total_iva"] * Decimal("0.15")
-
-            total_invoice = (
-                taxes["base_iva_19"]
-                + taxes["base_iva_5"]
-                + taxes["base_no_iva"]
-                + taxes["total_iva"]
-                - retencion_fuente
-                - retencion_iva
-            )
-
-            partner_name = inv.partner.name if inv.partner else "N/A"
-            partner_nit = inv.partner.nit if inv.partner else None
-            partner_resp = inv.partner.responsibility_fiscal if inv.partner else None
-
-            inv_number = getattr(inv, "invoice_number", getattr(inv, "purchase_number", "N/A"))
-            inv_date = getattr(inv, "issue_date", getattr(inv, "purchase_date", None))
-            estado_dian = getattr(inv, "estado_dian", "NO_APLICA")
-            
-            source_prefix = "INV" if hasattr(inv, "invoice_number") else "PUR"
-            unique_id = f"{source_prefix}-{inv.id}"
-
-            entries.append(
-                {
-                    "invoice_id": unique_id,
-                    "invoice_number": inv_number,
-                    "invoice_date": inv_date,
-                    "partner_nit": partner_nit,
-                    "partner_name": partner_name,
-                    "partner_responsibility": partner_resp,
-                    "base_iva_19": taxes["base_iva_19"],
-                    "iva_19": taxes["iva_19"],
-                    "base_iva_5": taxes["base_iva_5"],
-                    "iva_5": taxes["iva_5"],
-                    "base_no_iva": taxes["base_no_iva"],
-                    "total_iva": taxes["total_iva"],
-                    "base_retencion": taxes["base_iva_19"] + taxes["base_iva_5"],
-                    "retencion_iva": retencion_iva,
-                    "retencion_fuente": retencion_fuente,
-                    "total_invoice": total_invoice,
-                    "estado_dian": estado_dian,
-                }
-            )
-
-            total_base_iva_19 += taxes["base_iva_19"]
-            total_iva_19 += taxes["iva_19"]
-            total_base_iva_5 += taxes["base_iva_5"]
-            total_iva_5 += taxes["iva_5"]
-            total_base_no_iva += taxes["base_no_iva"]
-            total_iva += taxes["total_iva"]
-            total_retencion_iva += retencion_iva
-            total_retencion_fuente += retencion_fuente
-            total_facturas += total_invoice
-
-        for je in initial_stock_jes:
-            total_amount = Decimal("0.00")
-            for line in je.lines:
-                if line.debit_amount > 0:
-                    total_amount += line.debit_amount
-            
-            # Initial stock entries are usually purchases without IVA broken down (unless we expand it later)
-            entries.append(
-                {
-                    "invoice_id": f"je_{je.id}",
-                    "invoice_number": je.reference,
-                    "invoice_date": je.entry_date,
-                    "partner_nit": "N/A",
-                    "partner_name": "Sin Proveedor (Stock Inicial)",
-                    "partner_responsibility": "NO RESPONSABLE",
-                    "base_iva_19": Decimal("0.00"),
-                    "iva_19": Decimal("0.00"),
-                    "base_iva_5": Decimal("0.00"),
-                    "iva_5": Decimal("0.00"),
-                    "base_no_iva": total_amount,
-                    "total_iva": Decimal("0.00"),
-                    "base_retencion": Decimal("0.00"),
-                    "retencion_iva": Decimal("0.00"),
-                    "retencion_fuente": Decimal("0.00"),
-                    "total_invoice": total_amount,
-                    "estado_dian": "NO_APLICA",
-                }
-            )
-            total_base_no_iva += total_amount
-            total_facturas += total_amount
-
-        return {
-            "company_id": company_id,
-            "company_name": company.name,
-            "company_nit": company.nit,
-            "date_from": date_from,
-            "date_to": date_to,
-            "entries": entries,
-            "totals": {
-                "total_base_iva_19": total_base_iva_19,
-                "total_iva_19": total_iva_19,
-                "total_base_iva_5": total_base_iva_5,
-                "total_iva_5": total_iva_5,
-                "total_base_no_iva": total_base_no_iva,
-                "total_iva": total_iva,
-                "total_retencion_iva": total_retencion_iva,
-                "total_retencion_fuente": total_retencion_fuente,
-                "total_facturas": total_facturas,
-                "num_facturas": len(entries),
-            },
-        }
+        from app.services.fiscal_reports import book
+        return book(self,company_id,False,date_from,date_to)
 
     def get_declaracion_iva(
         self,
@@ -1161,79 +793,19 @@ class AccountingService:
         if not company:
             return {"error": "Company not found"}
 
-        if company.regimen in ("SIMPLE", "NO_RESPONSABLE"):
-            return {
-                "company_id": company_id,
-                "company_name": company.name,
-                "company_nit": company.nit,
-                "company_dv": company.dv,
-                "regimen": company.regimen,
-                "period": self._format_period(date_from, date_to),
-                "date_from": date_from,
-                "date_to": date_to,
-                "iva_generado": [],
-                "total_iva_generado": Decimal("0.00"),
-                "iva_soportado": [],
-                "total_iva_soportado": Decimal("0.00"),
-                "iva_a_pagar": Decimal("0.00"),
-                "iva_a_favor": Decimal("0.00"),
-                "es_a_pagar": False,
-                "note": "Régimen Simple / No Responsable: No declara IVA por separado",
-            }
-
         sales_book = self.get_libro_ventas(company_id, date_from, date_to)
         purchases_book = self.get_libro_compras(company_id, date_from, date_to)
-
-        from app.models.sql.credit_debit_notes import CreditDebitNote
-        from app.models.sql.invoicing import Invoice
-
-        # Fetch credit notes for the period
-        credit_notes_query = (
-            self.db.query(CreditDebitNote)
-            .join(Invoice, CreditDebitNote.original_invoice_id == Invoice.id)
-            .filter(
-                CreditDebitNote.company_id == company_id,
-                CreditDebitNote.note_type == "CREDIT",
-            )
-        )
-        if date_from:
-            credit_notes_query = credit_notes_query.filter(CreditDebitNote.created_at >= date_from)
-        if date_to:
-            credit_notes_query = credit_notes_query.filter(CreditDebitNote.created_at <= date_to)
-        
-        credit_notes = credit_notes_query.all()
-
-        dev_ventas_iva_19 = Decimal("0.00")
-        dev_ventas_iva_5 = Decimal("0.00")
-        dev_compras_iva_19 = Decimal("0.00")
-        dev_compras_iva_5 = Decimal("0.00")
-
-        for cn in credit_notes:
-            inv = cn.original_invoice
-            taxes = self._get_invoice_tax_breakdown(inv)
-            if taxes["total_iva"] > 0 and inv.total_amount > 0:
-                # Calculate proportion of the return
-                ratio = Decimal(str(cn.amount)) / inv.total_amount
-                iva_19_rev = taxes["iva_19"] * ratio
-                iva_5_rev = taxes["iva_5"] * ratio
-                
-                if inv.invoice_type == "SALE":
-                    dev_ventas_iva_19 += iva_19_rev
-                    dev_ventas_iva_5 += iva_5_rev
-                elif inv.invoice_type == "PURCHASE":
-                    dev_compras_iva_19 += iva_19_rev
-                    dev_compras_iva_5 += iva_5_rev
 
         iva_generado = [
             {
                 "concept": "IVA 19% generado (ventas)",
                 "base": sales_book["totals"].get("total_base_iva_19", Decimal("0.00")),
-                "tax_amount": sales_book["totals"].get("total_iva_19", Decimal("0.00")) - dev_ventas_iva_19,
+                "tax_amount": sales_book["totals"].get("total_iva_19", Decimal("0.00")),
             },
             {
                 "concept": "IVA 5% generado (ventas)",
                 "base": sales_book["totals"].get("total_base_iva_5", Decimal("0.00")),
-                "tax_amount": sales_book["totals"].get("total_iva_5", Decimal("0.00")) - dev_ventas_iva_5,
+                "tax_amount": sales_book["totals"].get("total_iva_5", Decimal("0.00")),
             },
         ]
         total_iva_generado = sum(item["tax_amount"] for item in iva_generado)
@@ -1242,16 +814,17 @@ class AccountingService:
             {
                 "concept": "IVA 19% soportado (compras)",
                 "base": purchases_book["totals"].get("total_base_iva_19", Decimal("0.00")),
-                "tax_amount": purchases_book["totals"].get("total_iva_19", Decimal("0.00")) - dev_compras_iva_19,
+                "tax_amount": purchases_book["totals"]["total_descontable_19"],
             },
             {
                 "concept": "IVA 5% soportado (compras)",
                 "base": purchases_book["totals"].get("total_base_iva_5", Decimal("0.00")),
-                "tax_amount": purchases_book["totals"].get("total_iva_5", Decimal("0.00")) - dev_compras_iva_5,
+                "tax_amount": purchases_book["totals"]["total_descontable_5"],
             },
         ]
-        total_iva_soportado = sum(item["tax_amount"] for item in iva_soportado)
+        total_iva_soportado = purchases_book["totals"]["total_iva_descontable"]
 
+        iva_facturado_compras = purchases_book["totals"]["total_iva"]
         diferencia = total_iva_generado - total_iva_soportado
         iva_a_pagar = diferencia if diferencia > 0 else Decimal("0.00")
         iva_a_favor = abs(diferencia) if diferencia < 0 else Decimal("0.00")
@@ -1269,6 +842,8 @@ class AccountingService:
             "total_iva_generado": total_iva_generado,
             "iva_soportado": iva_soportado,
             "total_iva_soportado": total_iva_soportado,
+            "iva_facturado_compras": iva_facturado_compras,
+            "iva_no_descontable": iva_facturado_compras-total_iva_soportado,
             "iva_a_pagar": iva_a_pagar,
             "iva_a_favor": iva_a_favor,
             "es_a_pagar": diferencia > 0,
@@ -1280,176 +855,8 @@ class AccountingService:
         date_from: Optional[datetime] = None,
         date_to: Optional[datetime] = None,
     ) -> Dict[str, Any]:
-        """
-        Genera el Reporte de Retenciones en la fuente y en el IVA.
-        Incluye Retefuente (2.5% servicios, 10% bienes) y ReteIVA (15%).
-        Art. 368, 401 ET.
-        Valida umbral de 27 UVT diarias para Retefuente (Art. 368 ET).
-        """
-        company = (
-            self.db.query(company_model.Company)
-            .filter(company_model.Company.id == company_id)
-            .first()
-        )
-        if not company:
-            return {"error": "Company not found"}
-
-        from app.core.config import settings
-
-        uvt_daily_threshold = Decimal(str(settings.UVT_VALUE * 27))
-
-        date_filter_sales = [
-            Invoice.invoice_type == "SALE",
-            Invoice.company_id == company_id,
-        ]
-        date_filter_purchases = [
-            Invoice.invoice_type == "PURCHASE",
-            Invoice.company_id == company_id,
-        ]
-        if date_from:
-            date_filter_sales.append(Invoice.issue_date >= date_from)
-            date_filter_purchases.append(Invoice.issue_date >= date_from)
-        if date_to:
-            date_filter_sales.append(Invoice.issue_date <= date_to)
-            date_filter_purchases.append(Invoice.issue_date <= date_to)
-
-        sales_invoices = (
-            self.db.query(Invoice)
-            .options(joinedload(Invoice.partner))
-            .filter(and_(*date_filter_sales))
-            .order_by(Invoice.issue_date)
-            .all()
-        )
-        sales_invoices = list({inv.id: inv for inv in sales_invoices}.values())
-
-        purchase_invoices = (
-            self.db.query(Invoice)
-            .options(joinedload(Invoice.partner))
-            .filter(and_(*date_filter_purchases))
-            .order_by(Invoice.issue_date)
-            .all()
-        )
-        purchase_invoices = list({inv.id: inv for inv in purchase_invoices}.values())
-
-        entries = []
-        total_retefuente = Decimal("0.00")
-        total_reteiva = Decimal("0.00")
-        total_retefuente_bienes = Decimal("0.00")
-        total_retefuente_servicios = Decimal("0.00")
-
-        for inv in sales_invoices + purchase_invoices:
-            taxes = self._get_invoice_tax_breakdown(inv)
-            base_gravable = taxes["base_iva_19"] + taxes["base_iva_5"]
-
-            if base_gravable <= 0 and taxes["total_iva"] <= 0:
-                continue
-
-            is_purchase = inv.invoice_type == "PURCHASE"
-            partner_name = inv.partner.name if inv.partner else "N/A"
-            partner_nit = inv.partner.nit if inv.partner else None
-
-            if is_purchase and company.regimen in ("COMUN", "ESPECIAL"):
-                exceeds_uvt = base_gravable >= uvt_daily_threshold
-
-                if base_gravable > 0 and exceeds_uvt:
-                    retefuente = base_gravable * Decimal("0.025")
-                    total_retefuente_servicios += retefuente
-                    entries.append(
-                        {
-                            "invoice_id": inv.id,
-                            "invoice_number": inv.invoice_number,
-                            "invoice_date": inv.issue_date,
-                            "partner_nit": partner_nit,
-                            "partner_name": partner_name,
-                            "concept": "Retefuente 2.5%",
-                            "base_retencion": base_gravable,
-                            "tarifa": Decimal("0.025"),
-                            "valor_retencion": retefuente,
-                            "invoice_type": "COMPRA",
-                        }
-                    )
-                    total_retefuente += retefuente
-
-                if taxes["total_iva"] > 0:
-                    reteiva = taxes["total_iva"] * Decimal("0.15")
-                    entries.append(
-                        {
-                            "invoice_id": inv.id,
-                            "invoice_number": inv.invoice_number,
-                            "invoice_date": inv.issue_date,
-                            "partner_nit": partner_nit,
-                            "partner_name": partner_name,
-                            "concept": "Retención en el IVA 15%",
-                            "base_retencion": taxes["total_iva"],
-                            "tarifa": Decimal("0.15"),
-                            "valor_retencion": reteiva,
-                            "invoice_type": "COMPRA",
-                        }
-                    )
-                    total_reteiva += reteiva
-
-            elif (
-                not is_purchase
-                and inv.partner
-                and inv.partner.responsibility_fiscal == "AGENTE RETENEDOR"
-            ):
-                exceeds_uvt = base_gravable >= uvt_daily_threshold
-                if base_gravable > 0 and exceeds_uvt:
-                    retefuente = base_gravable * Decimal("0.025")
-                    entries.append(
-                        {
-                            "invoice_id": inv.id,
-                            "invoice_number": inv.invoice_number,
-                            "invoice_date": inv.issue_date,
-                            "partner_nit": partner_nit,
-                            "partner_name": partner_name,
-                            "concept": "Retención en la fuente aplicada por agente retenedor 2.5%",
-                            "base_retencion": base_gravable,
-                            "tarifa": Decimal("0.025"),
-                            "valor_retencion": retefuente,
-                            "invoice_type": "VENTA",
-                        }
-                    )
-                    total_retefuente += retefuente
-
-                if taxes["total_iva"] > 0:
-                    reteiva = taxes["total_iva"] * Decimal("0.15")
-                    entries.append(
-                        {
-                            "invoice_id": inv.id,
-                            "invoice_number": inv.invoice_number,
-                            "invoice_date": inv.issue_date,
-                            "partner_nit": partner_nit,
-                            "partner_name": partner_name,
-                            "concept": "Retención en el IVA aplicada por agente retenedor 15%",
-                            "base_retencion": taxes["total_iva"],
-                            "tarifa": Decimal("0.15"),
-                            "valor_retencion": reteiva,
-                            "invoice_type": "VENTA",
-                        }
-                    )
-                    total_reteiva += reteiva
-
-        entries.sort(key=lambda x: x["invoice_date"])
-
-        return {
-            "company_id": company_id,
-            "company_name": company.name,
-            "company_nit": company.nit,
-            "date_from": date_from,
-            "date_to": date_to,
-            "uvt_value": settings.UVT_VALUE,
-            "uvt_daily_threshold_27": float(uvt_daily_threshold),
-            "entries": entries,
-            "totals": {
-                "total_retefuente": total_retefuente,
-                "total_retefuente_bienes": total_retefuente_bienes,
-                "total_retefuente_servicios": total_retefuente_servicios,
-                "total_reteiva": total_reteiva,
-                "total_retenciones": total_retefuente + total_reteiva,
-                "num_retenciones": len(entries),
-            },
-        }
+        from app.services.fiscal_reports import withholding
+        return withholding(self.db,company_id,date_from,date_to)
 
     def get_reporte_egresos(
         self,
@@ -1546,7 +953,7 @@ class AccountingService:
         # Buscamos asientos publicados que afecten cuentas de gastos (que empiecen por 5)
         je_filter = [JournalEntry.is_posted == True, JournalEntry.company_id == company_id]
         if date_from:
-            je_filter.append(JournalEntry.entry_date >= date_from)
+            je_filter.append(JournalEntry.entry_date >= datetime.combine(cutoff_day(date_from),time.min,BOGOTA))
         if date_to:
             je_filter.append(JournalEntry.entry_date <= date_to)
 
@@ -2934,15 +2341,9 @@ class AccountingService:
         )
 
         if date_from:
-            if isinstance(date_from, date) and not isinstance(date_from, datetime):
-                date_from = datetime.combine(date_from, time.min, tzinfo=timezone.utc)
-            query = query.filter(JournalEntry.entry_date >= date_from)
+            query = query.filter(JournalEntry.entry_date >= datetime.combine(cutoff_day(date_from),time.min,BOGOTA))
         if date_to:
-            if isinstance(date_to, date) and not isinstance(date_to, datetime):
-                date_to = datetime.combine(date_to, time.max, tzinfo=timezone.utc)
-            else:
-                date_to = date_to.replace(hour=23, minute=59, second=59)
-            query = query.filter(JournalEntry.entry_date <= date_to)
+            query = query.filter(JournalEntry.entry_date < datetime.combine(cutoff_day(date_to)+timedelta(days=1),time.min,BOGOTA))
 
         query = query.group_by(
             ChartOfAccounts.id, ChartOfAccounts.code, ChartOfAccounts.name
@@ -3080,61 +2481,11 @@ class AccountingService:
         self.db.refresh(db_je)
         return db_je
 
-    def get_formulario_350(self, company_id: int, year: int) -> Dict[str, Any]:
-        """
-        Genera datos para el Formulario 350 - Declaración de Renta Persona Jurídica.
-        Incluye: ingresos ordinarios, extraordinarios, costos, deducciones,
-        renta líquida, tarifa y impuesto de renta.
-        """
-        company = (
-            self.db.query(company_model.Company)
-            .filter(company_model.Company.id == company_id)
-            .first()
-        )
-        if not company:
-            raise ValueError("Company not found")
-
-        date_from = datetime(year, 1, 1, tzinfo=timezone.utc)
-        date_to = datetime(year, 12, 31, 23, 59, 59, tzinfo=timezone.utc)
-
-        ingresos = self._get_account_balance_by_type(
-            company_id, "REVENUE", date_from, date_to
-        )
-        costos = self._get_account_balance_by_type(
-            company_id, "COST", date_from, date_to
-        )
-        gastos = self._get_account_balance_by_type(
-            company_id, "EXPENSE", date_from, date_to
-        )
-
-        total_ingresos = sum(a["balance"] for a in ingresos)
-        total_costos = sum(a["balance"] for a in costos)
-        total_gastos = sum(a["balance"] for a in gastos)
-        renta_liquida = total_ingresos - total_costos - total_gastos
-
-        tarifa = Decimal("0.35") if company.regimen == "COMUN" else Decimal("0.0")
-        if company.regimen in ("SIMPLE", "NO_RESPONSABLE"):
-            tarifa = Decimal("0.0")
-
-        impuesto_renta = max(Decimal("0.00"), renta_liquida * tarifa)
-
-        return {
-            "formulario": "350",
-            "periodo_gravable": year,
-            "company_id": company_id,
-            "company_name": company.name,
-            "company_nit": company.nit,
-            "regimen": company.regimen,
-            "ingresos_ordinarios": total_ingresos,
-            "costos": total_costos,
-            "deducciones": total_gastos,
-            "renta_liquida": renta_liquida,
-            "tarifa_aplicable": float(tarifa),
-            "impuesto_renta": impuesto_renta,
-            "detalle_ingresos": ingresos,
-            "detalle_costos": costos,
-            "detalle_gastos": gastos,
-        }
+    def get_formulario_350(self,company_id,year):
+        from datetime import date
+        from app.services.fiscal_reports import withholding
+        return {**withholding(self.db,company_id,date(year,1,1),date(year,12,31)),
+                "formulario":"350","periodo_gravable":year}
 
     def create_journal_entry_for_initial_stock(
         self,

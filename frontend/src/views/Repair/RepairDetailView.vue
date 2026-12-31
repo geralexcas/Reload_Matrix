@@ -147,7 +147,8 @@
                 <td>${{ Number(item.line_total).toLocaleString() }}</td>
                 <td>{{ formatWarranty(item.warranty_days) }}</td>
                 <td>
-                  <button class="btn btn-sm btn-danger" @click="deleteItem(item.id)" title="Eliminar">🗑️</button>
+                  <button v-if="!order.invoice_id && order.status !== 'CANCELLED' && item.product_id && !Number(item.consumed_quantity)" class="btn btn-sm btn-secondary" :disabled="consuming" @click="consumeItem(item)">Registrar consumo</button>
+                  <button v-if="!Number(item.consumed_quantity) && !order.invoice_id" class="btn btn-sm btn-danger" @click="deleteItem(item.id)" title="Eliminar">🗑️</button>
                 </td>
               </tr>
             </tbody>
@@ -190,7 +191,8 @@
           <div class="form-group">
             <label>Tipo de Item</label>
             <select v-model="newItem.type">
-              <option value="service">Servicio</option>
+              <option value="service">Mano de obra</option>
+              <option value="external">Servicio externo</option>
               <option value="product">Producto (Repuesto)</option>
             </select>
           </div>
@@ -205,7 +207,7 @@
             </select>
           </div>
 
-          <div v-if="newItem.type === 'service'" class="form-group">
+          <div v-if="newItem.type !== 'product'" class="form-group">
             <label>Nombre del Servicio *</label>
             <input v-model="newItem.description" type="text" placeholder="Ej: Cambio de batería" />
           </div>
@@ -238,6 +240,9 @@
               <input v-model.number="newItem.unit_cost" type="number" min="0" />
             </div>
             <div class="form-group">
+              <label v-if="newItem.type !== 'product'">Costo interno o externo</label>
+              <input v-if="newItem.type !== 'product'" v-model.number="newItem.actual_cost" type="number" min="0" step="0.01" />
+              <label><input type="checkbox" v-model="newItem.covered" /> Cubierto por garantía</label>
               <label>Garantía (días)</label>
               <input v-model.number="newItem.warranty_days" type="number" min="0" placeholder="Dejar vacío sin garantía" />
             </div>
@@ -315,7 +320,7 @@ export default {
       serial_number: '',
       quantity: 1,
       unit_cost: 0,
-      warranty_days: null,
+      warranty_days: null, actual_cost: null, covered: false,
       issue_reported: ''
     })
 
@@ -341,7 +346,7 @@ export default {
     })
 
     const canAddItem = computed(() => {
-      if (newItem.value.type === 'service') {
+      if (newItem.value.type !== 'product') {
         return newItem.value.description && newItem.value.unit_cost >= 0
       }
       return newItem.value.product_id && newItem.value.unit_cost >= 0
@@ -524,7 +529,9 @@ export default {
           tax_rate: 0,
           tax_amount: 0,
           line_total: qty * unitCost,
-          warranty_status: warrantyDays ? 'IN_WARRANTY' : 'NO_WARRANTY',
+          warranty_status: newItem.value.covered ? 'IN_WARRANTY' : 'NO_WARRANTY',
+          item_type: newItem.value.type === 'product' ? 'PART' : (newItem.value.type === 'external' ? 'EXTERNAL' : 'LABOR'),
+          actual_cost: newItem.value.actual_cost,
           warranty_days: warrantyDays,
           issue_reported: newItem.value.issue_reported || '',
           product_id: newItem.value.type === 'product' ? newItem.value.product_id : null
@@ -545,11 +552,27 @@ export default {
           serial_number: '',
           quantity: 1,
           unit_cost: 0,
-          warranty_days: null,
+          warranty_days: null, actual_cost: null, covered: false,
           issue_reported: ''
         }
       } catch (err) {
         alert(err.response?.data?.detail || 'Error al agregar item')
+      }
+    }
+
+    const consuming = ref(false)
+    const consumeItem = async item => {
+      if (consuming.value) return
+      consuming.value = true
+      try {
+        await api.post(`/api/v1/repair/${orderId.value}/items/${item.id}/consume`, null, {
+          params: { company_id: companyId.value }, headers: {'Idempotency-Key': 'consume-' + item.id}
+        })
+        await fetchOrder()
+      } catch (error) {
+        alert(error.response?.data?.detail || 'Error al registrar el consumo')
+      } finally {
+        consuming.value = false
       }
     }
 
@@ -622,7 +645,7 @@ export default {
       generateInvoice,
       onProductSelect,
       addItem,
-      deleteItem,
+      deleteItem, consuming, consumeItem,
       confirmCancelOrder,
       showPrintModal,
       currentCompany
