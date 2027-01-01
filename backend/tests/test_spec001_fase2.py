@@ -1,3 +1,4 @@
+from app.services.fiscal_rules import local_day
 from datetime import date, datetime, timezone
 from decimal import Decimal as D
 import pytest
@@ -335,7 +336,7 @@ def test_auxiliar_350_sin_estimacion_renta(client, auth_headers, negocio):
         "/api/v1/accounting/formulario-350/",
         params={
             "company_id": n.cid,
-            "year": invoice.issue_date.year,
+            "year": local_day(invoice.issue_date).year,
         },
         headers=auth_headers,
     )
@@ -343,3 +344,20 @@ def test_auxiliar_350_sin_estimacion_renta(client, auth_headers, negocio):
     assert res.json()["status"] == "INCOMPLETO"
     assert res.json()["usable_as_final"] is False
     assert "impuesto_renta" not in res.json()
+
+
+def test_resultados_respetan_dia_contable_colombiano(negocio):
+    from sqlalchemy import update
+    from app.models.sql.accounting.journal_entry import JournalEntry
+
+    n = negocio
+    sale(n)
+    # En Colombia todavía es 31 de diciembre.
+    n.db.execute(
+        update(JournalEntry)
+        .where(JournalEntry.company_id == n.cid)
+        .values(entry_date=datetime(2027, 1, 1, 2, tzinfo=timezone.utc))
+    )
+    n.db.commit()
+    assert n.cont.get_estado_resultados(n.cid, date(2026, 12, 31), date(2026, 12, 31))["utilidad_neta"] == 40
+    assert n.cont.get_estado_resultados(n.cid, date(2027, 1, 1), date(2027, 1, 1))["total_ingresos"] == 0

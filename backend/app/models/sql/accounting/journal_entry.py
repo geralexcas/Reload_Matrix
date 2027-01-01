@@ -1,7 +1,23 @@
+from datetime import timezone
+from sqlalchemy.types import TypeDecorator
 from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Numeric, Boolean
 from sqlalchemy.sql import func
 from sqlalchemy.orm import relationship
 from app.core.database import Base
+
+
+class FechaAsientoUTC(TypeDecorator):
+    """Conserva el instante del asiento también en SQLite."""
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        value = value.astimezone(timezone.utc)
+        return value.replace(tzinfo=None) if dialect.name == "sqlite" else value
 
 
 class JournalEntry(Base):
@@ -9,7 +25,7 @@ class JournalEntry(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     entry_date = Column(
-        DateTime(timezone=True), nullable=False, server_default=func.now()
+        FechaAsientoUTC(), nullable=False, server_default=func.now()
     )
     description = Column(String(500))
     reference = Column(String(100))  # e.g., invoice number, payment reference

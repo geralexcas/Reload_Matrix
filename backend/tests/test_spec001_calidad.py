@@ -559,10 +559,10 @@ def test_empresa_rangos_y_logo(client, auth_headers, test_company, tmp_path, mon
     base = f"/api/v1/companies/{cid}"
     assert client.get("/api/v1/companies/", headers=auth_headers).status_code == 200
     assert client.get(base, headers=auth_headers).status_code == 200
-    assert client.put(base, headers=auth_headers, json={"name": "Empresa actualizada", "nit": test_company.nit, "dv": test_company.dv, "legal_representative": test_company.legal_representative, "fecha_inicio_actividades": "2024-01-01"}).status_code == 200
+    assert client.put(base, headers={**auth_headers, "If-Match": '"1"', "X-Motivo": "Correcci%C3%B3n de prueba"}, json={"name": "Empresa actualizada", "nit": test_company.nit, "dv": test_company.dv, "legal_representative": test_company.legal_representative, "fecha_inicio_actividades": "2024-01-01"}).status_code == 200
     assert client.post(base + "/logo", headers=auth_headers,
                        files={"file": ("x.txt", b"texto", "text/plain")}).status_code == 400
-    logo = client.post(base + "/logo", headers=auth_headers,
+    logo = client.post(base + "/logo", headers={**auth_headers, "If-Match": '"2"'},
                        files={"file": ("logo.png", b"imagen de prueba", "image/png")})
     assert logo.status_code == 200 and logo.json()["logo_url"].endswith(".png")
     datos = {"resolution": "123", "prefix": "FV", "from_number": 1, "to_number": 2,

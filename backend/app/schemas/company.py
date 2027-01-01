@@ -52,6 +52,8 @@ class CompanyUpdate(CompanyBase):
 
 class CompanyCreate(CompanyBase):
     admin_user: Optional["CompanyAdminUser"] = None
+    capacidades: list[str] = Field(default_factory=lambda: ["inventario", "pos", "facturacion_basica"])
+    responsable_iva: bool | None = None
 
 
 class CompanyAdminUser(BaseModel):
@@ -79,6 +81,8 @@ class CompanyResponse(CompanyBase):
     logo_url: Optional[str] = None
     is_active: bool
     is_trial: bool = True
+    estado_configuracion: str = "heredada"
+    tiene_administrador: bool | None = None
     created_at: datetime
     updated_at: datetime
 

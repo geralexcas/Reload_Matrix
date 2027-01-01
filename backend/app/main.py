@@ -1,28 +1,30 @@
 import logging
 import os
-from fastapi import FastAPI, Request
+
+from fastapi import Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from fastapi.exceptions import RequestValidationError
 from slowapi import Limiter, _rate_limit_exceeded_handler
-from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
+from slowapi.util import get_remote_address
+
 from app.api.v1.routers import (
+    accounting,
+    admin,
+    atenciones_historicas,
     auth,
     company,
-    accounting,
-    atenciones_historicas,
-    partners,
-    invoicing,
-    repair,
-    inventory,
-    wallet,
-    admin,
-    treasury,
-    purchases,
-    users,
     dashboard,
+    inventory,
+    invoicing,
+    partners,
+    purchases,
+    repair,
+    treasury,
+    users,
+    wallet,
 )
 from app.core.config import settings
 
@@ -78,22 +80,27 @@ app.add_middleware(
 )
 
 # Include routers
+from app.api.v1.deps import exigir_operacion_empresa
+from app.api.v1.routers import configuracion_empresa
+
+app.include_router(configuracion_empresa.router, prefix="/api/v1/companies", tags=["configuración de empresa"])
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["auth"])
 app.include_router(company.router, prefix="/api/v1/companies", tags=["companies"])
 from app.api.v1.routers import accounting_audit
-app.include_router(accounting_audit.router, prefix="/api/v1/accounting/audit", tags=["accounting-audit"])
-app.include_router(accounting.router, prefix="/api/v1/accounting", tags=["accounting"])
-app.include_router(partners.router, prefix="/api/v1/partners", tags=["partners"])
-app.include_router(invoicing.router, prefix="/api/v1/invoicing", tags=["invoicing"])
-app.include_router(repair.router, prefix="/api/v1/repair", tags=["repair"])
+
+app.include_router(accounting_audit.router, prefix="/api/v1/accounting/audit", tags=["accounting-audit"], dependencies=[Depends(exigir_operacion_empresa('contabilidad'))])
+app.include_router(accounting.router, prefix="/api/v1/accounting", tags=["accounting"], dependencies=[Depends(exigir_operacion_empresa('contabilidad'))])
+app.include_router(partners.router, prefix="/api/v1/partners", tags=["partners"], dependencies=[Depends(exigir_operacion_empresa(None))])
+app.include_router(invoicing.router, prefix="/api/v1/invoicing", tags=["invoicing"], dependencies=[Depends(exigir_operacion_empresa('facturacion_basica'))])
+app.include_router(repair.router, prefix="/api/v1/repair", tags=["repair"], dependencies=[Depends(exigir_operacion_empresa('taller'))])
 app.include_router(atenciones_historicas.router, prefix="/api/v1/taller-historico", tags=["taller-historico"])
-app.include_router(inventory.router, prefix="/api/v1/inventory", tags=["inventory"])
-app.include_router(wallet.router, prefix="/api/v1/wallet", tags=["wallet"])
+app.include_router(inventory.router, prefix="/api/v1/inventory", tags=["inventory"], dependencies=[Depends(exigir_operacion_empresa('inventario'))])
+app.include_router(wallet.router, prefix="/api/v1/wallet", tags=["wallet"], dependencies=[Depends(exigir_operacion_empresa(None))])
 app.include_router(admin.router, prefix="/api/v1/admin", tags=["admin"])
-app.include_router(treasury.router, prefix="/api/v1/treasury", tags=["treasury"])
-app.include_router(purchases.router, prefix="/api/v1/purchases", tags=["purchases"])
+app.include_router(treasury.router, prefix="/api/v1/treasury", tags=["treasury"], dependencies=[Depends(exigir_operacion_empresa(None))])
+app.include_router(purchases.router, prefix="/api/v1/purchases", tags=["purchases"], dependencies=[Depends(exigir_operacion_empresa('inventario'))])
 app.include_router(users.router, prefix="/api/v1/users", tags=["users"])
-app.include_router(dashboard.router, prefix="/api/v1/dashboard", tags=["dashboard"])
+app.include_router(dashboard.router, prefix="/api/v1/dashboard", tags=["dashboard"], dependencies=[Depends(exigir_operacion_empresa(None))])
 
 # Serve uploaded files
 
@@ -109,6 +116,7 @@ app.mount("/uploads", StaticFiles(directory=settings.UPLOAD_DIR), name="uploads"
 
 # Task Scheduler for Automated Backups
 from app.core.scheduler import start_scheduler, stop_scheduler
+
 
 @app.on_event("startup")
 async def startup_event():
@@ -128,6 +136,7 @@ async def root():
 async def health_check():
     """Health check endpoint with DB dependency."""
     from sqlalchemy import text
+
     from app.core.database import SessionLocal
     db = SessionLocal()
     try:

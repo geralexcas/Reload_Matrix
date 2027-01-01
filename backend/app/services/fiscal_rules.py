@@ -42,9 +42,12 @@ def policy(db, cid, when):
     if len(rows) != len(rules):
         raise ValueError("Vigencias fiscales ambiguas")
     iva = rules["IVA"].parameters if "IVA" in rules else {}
-    liable = iva.get(
-        "responsable", {"COMUN": True, "NO_RESPONSABLE": False}.get(company.regimen)
-    )
+    if company.estado_configuracion == "heredada" and company.responsable_iva is None:
+        # Compatibilidad de lectura para empresas anteriores a la migración.
+        responsabilidad = {"COMUN": True, "NO_RESPONSABLE": False}.get(company.regimen)
+    else:
+        responsabilidad = company.responsable_iva
+    liable = iva.get("responsable", responsabilidad)
     if type(liable) is not bool:
         raise ValueError(
             "Configure la responsabilidad de IVA para la fecha de la operación"

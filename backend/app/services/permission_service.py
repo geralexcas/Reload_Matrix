@@ -48,7 +48,7 @@ PERMISSION_MATRIX = {
 }
 
 
-def seed_permissions(db: Session) -> list[Permission]:
+def seed_permissions(db: Session, commit: bool = True) -> list[Permission]:
     """Insert the permission catalog. Idempotent. Returns all Permission rows."""
     added = 0
     for module, actions in PERMISSION_MATRIX.items():
@@ -58,7 +58,7 @@ def seed_permissions(db: Session) -> list[Permission]:
                 db.add(Permission(name=name, module=module, action=action))
                 added += 1
     if added > 0:
-        db.commit()
+        db.commit() if commit else db.flush()
     return db.query(Permission).all()
 
 
@@ -93,7 +93,7 @@ def backfill_permissions(db: Session) -> dict[str, int]:
     return results
 
 
-def assign_role_permissions(db: Session, user: User) -> int:
+def assign_role_permissions(db: Session, user: User, commit: bool = True) -> int:
     """Assign permissions to *user* based on their ``role`` field.
 
     Returns the number of newly added permissions.
@@ -115,5 +115,5 @@ def assign_role_permissions(db: Session, user: User) -> int:
             user.permissions.append(p)
             count += 1
     if count:
-        db.commit()
+        db.commit() if commit else db.flush()
     return count

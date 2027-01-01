@@ -40,7 +40,7 @@ const actions = {
       const profile = await dispatch('fetchProfile')
 
       // Fetch company data if user belongs to one
-      if (profile?.company_id) {
+      if (profile?.company_id && (profile.permissions || []).includes("company:read")) {
         await dispatch('company/fetchCompany', profile.company_id, { root: true })
       }
 
@@ -88,6 +88,7 @@ const actions = {
       }
     }
     commit('auth_logout')
+    commit('company/limpiar', null, { root: true })
     sessionStorage.removeItem('token')
     sessionStorage.removeItem('refreshToken')
     sessionStorage.removeItem('selectedCompanyId')

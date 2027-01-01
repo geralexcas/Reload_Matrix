@@ -53,6 +53,7 @@ class UserResponse(UserBase):
 
 
 class UserMeResponse(UserResponse):
+    estado_configuracion: str | None = None
     permissions: List[str] = []
     last_login: Optional[datetime] = None
 
@@ -65,6 +66,7 @@ class UserMeResponse(UserResponse):
         if not isinstance(data, dict):
             obj = data
             data = {col.name: getattr(obj, col.name) for col in obj.__table__.columns}
+            data["estado_configuracion"] = obj.company.estado_configuracion if obj.company else None
             if hasattr(obj, "permissions"):
                 data["permissions"] = [p.name for p in obj.permissions]
             if getattr(obj, "updated_at", None):

@@ -56,7 +56,11 @@ export default {
         if (this.$store.getters['auth/isPlatformAdmin']) {
           this.$router.push('/platform/tenants')
         } else {
-          this.$router.push('/dashboard')
+          const user = this.$store.getters['auth/user']
+          if (user?.estado_configuracion === 'pendiente') {
+            const puedeEditar = ['company:read', 'company:update'].every(p => (user.permissions || []).includes(p))
+            this.$router.push(puedeEditar ? '/companies' : '/configuracion-pendiente')
+          } else this.$router.push('/dashboard')
         }
       } catch (error) {
         this.error = error.response?.data?.detail || 'Error al iniciar sesión'

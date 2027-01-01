@@ -101,6 +101,11 @@ const actions = {
 }
 
 const mutations = {
+  limpiar(state) {
+    state.company = null
+    state.companies = []
+    state.error = null
+  },
   setLoading(state, payload) {
     state.loading = payload
   },

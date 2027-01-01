@@ -152,6 +152,7 @@ def test_company(db_session):
     from app.models.sql.company import Company
 
     company = Company(
+        estado_configuracion="heredada",
         name="Test Company S.A.S",
         nit="900123456",
         dv="7",
@@ -231,6 +232,7 @@ def test_company_b(db_session):
     from app.models.sql.company import Company
 
     company = Company(
+        estado_configuracion="heredada",
         name="Other Company S.A.S",
         nit="900987654",
         dv="3",

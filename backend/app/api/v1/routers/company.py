@@ -1,7 +1,8 @@
 import logging
 import os
 import uuid
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File
+from urllib.parse import unquote
+from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Header
 from sqlalchemy.orm import Session
 from typing import List
 
@@ -16,11 +17,15 @@ from app.core import security
 from app.core.config import settings
 from app.services import accounting_service
 from app.services import dian_billing_range_service as dbr_service
-from app.api.v1.deps import get_current_user, verify_company_membership, require_permission, get_current_platform_admin
+from app.api.v1.deps import verify_company_membership, require_permission, get_current_platform_admin, exigir_operacion_empresa
 from app.core.tenant_context import current_tenant_id
 from app.services.permission_service import assign_role_permissions, seed_permissions
+from app.services import configuracion_empresa as configuracion
+from app.api.v1.routers.configuracion_empresa import leer_version, ejecutar
 
 router = APIRouter()
+operacion_facturacion = Depends(exigir_operacion_empresa("facturacion_basica"))
+editor_empresa = Depends(require_permission("company", "update"))
 
 
 @router.post(
@@ -33,113 +38,52 @@ def create_company(
     db: Session = Depends(get_db),
     platform_admin: user_model.User = Depends(get_current_platform_admin),
 ):
-    db_company = (
-        db.query(company_model.Company)
-        .filter(company_model.Company.nit == company.nit)
-        .first()
-    )
-    if db_company:
-        raise HTTPException(
-            status_code=400, detail="Company with this NIT already exists"
+    try:
+        capacidades = configuracion.validar_capacidades(company.capacidades)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if db.query(company_model.Company.id).filter(company_model.Company.nit == company.nit).first():
+        raise HTTPException(400, "El NIT ya está registrado")
+    datos = company.model_dump(exclude={"admin_user", "capacidades"})
+    db_company = company_model.Company(**datos, capacidades=capacidades, estado_configuracion="pendiente")
+    token = None
+    try:
+        db.add(db_company)
+        db.flush()
+        if company.admin_user:
+            usuario = company.admin_user
+            nombre = usuario.username or usuario.email
+            if db.query(user_model.User.id).filter(
+                (user_model.User.email == usuario.email) | (user_model.User.username == nombre)
+            ).first():
+                raise HTTPException(400, "El correo o usuario del administrador ya existe")
+            admin = user_model.User(
+                email=usuario.email, username=nombre, hashed_password=security.get_password_hash(usuario.password),
+                full_name=usuario.full_name, is_active=True, is_superuser=True,
+                role="ADMINISTRADOR", company_id=db_company.id,
+            )
+            db.add(admin)
+            db.flush()
+            seed_permissions(db, commit=False)
+            assign_role_permissions(db, admin, commit=False)
+        token = current_tenant_id.set(db_company.id)
+        accounting_service.AccountingService(db).create_default_chart_of_accounts(
+            db_company.id, ajustar_iva_heredado=False
         )
-
-    company_data = company.model_dump(exclude={"admin_user"})
-    db_company = company_model.Company(**company_data)
-    db.add(db_company)
-    db.flush()
-
-    if company.admin_user:
-        dup_email = (
-            db.query(user_model.User)
-            .filter(user_model.User.email == company.admin_user.email)
-            .first()
-        )
-        dup_username = (
-            db.query(user_model.User)
-            .filter(user_model.User.username == company.admin_user.username)
-            .first()
-        )
-        if dup_email or dup_username:
-            db.rollback()
-            if dup_email and dup_username:
-                detail = (
-                    f"Email '{company.admin_user.email}' and username "
-                    f"'{company.admin_user.username}' already exist. "
-                    "Use different values for the tenant admin."
-                )
-            elif dup_email:
-                detail = (
-                    f"Email '{company.admin_user.email}' already exists. "
-                    "Use a different email for the tenant admin."
-                )
-            else:
-                detail = (
-                    f"Username '{company.admin_user.username}' already exists. "
-                    "Use a different username for the tenant admin."
-                )
-            raise HTTPException(status_code=400, detail=detail)
-        hashed_password = security.get_password_hash(company.admin_user.password)
-        # ponytail: el username es unico global (usado como sub del JWT).
-        # Si no se indica, usamos el email que ya es unico, evitando choques
-        # con el admin del sistema u otros tenants.
-        username = company.admin_user.username or company.admin_user.email
-        if len(username) > 100:
-            username = username[:95] + str(db_company.id)
-        admin = user_model.User(
-            email=company.admin_user.email,
-            username=username,
-            hashed_password=hashed_password,
-            full_name=company.admin_user.full_name,
-            is_active=True,
-            is_superuser=True,
-            role="ADMINISTRADOR",
-            company_id=db_company.id,
-        )
-        db.add(admin)
-
-    db.commit()
-    db.refresh(db_company)
-
-    if company.admin_user:
-        seed_permissions(db)
-        assign_role_permissions(db, admin)
+        from app.models.sql.invoicing import InvoiceResolution
+        for tipo, prefijo in (("SALE", "INV-"), ("REPAIR", "REP-")):
+            db.add(InvoiceResolution(company_id=db_company.id, resolution_type=tipo,
+                                     prefix=prefijo, start_number=1, current_number=1, is_active=True))
+        configuracion.registrar(db, db_company, platform_admin.id, "alta")
         db.commit()
-
-    # ponytail: el platform-admin crea la empresa y luego escribe en
-    # chart_of_accounts (tabla tenant-scoped con RLS).  Seteamos el ContextVar
-    # de tenant a la nueva empresa para que el evento before_cursor_execute
-    # aplique app.tenant_id y RLS permita los INSERTs del onboarding.
-    current_tenant_id.set(db_company.id)
-
-    accounting_svc = accounting_service.AccountingService(db)
-    accounting_svc.create_default_chart_of_accounts(db_company.id)
-
-    # Sembrar resoluciones por defecto (SALE + REPAIR) para la nueva empresa
-    from app.models.sql.invoicing import InvoiceResolution
-    for rtype, prefix in (("SALE", "INV-"), ("REPAIR", "REP-")):
-        existing = (
-            db.query(InvoiceResolution)
-            .filter(
-                InvoiceResolution.company_id == db_company.id,
-                InvoiceResolution.resolution_type == rtype,
-                InvoiceResolution.is_active == True,
-            )
-            .first()
-        )
-        if not existing:
-            db.add(
-                InvoiceResolution(
-                    company_id=db_company.id,
-                    resolution_type=rtype,
-                    prefix=prefix,
-                    start_number=1,
-                    current_number=1,
-                    is_active=True,
-                )
-            )
-    db.commit()
-
-    return db_company
+        db.refresh(db_company)
+        return db_company
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        if token is not None:
+            current_tenant_id.reset(token)
 
 
 @router.patch("/{company_id}/toggle-active", response_model=company_schema.CompanyResponse)
@@ -169,7 +113,9 @@ def toggle_company_active(
 def upload_company_logo(
     company_id: int,
     file: UploadFile = File(...),
+    if_match: str | None = Header(None),
     company_dep: company_model.Company = Depends(verify_company_membership),
+    actor: user_model.User = editor_empresa,
     db: Session = Depends(get_db),
 ):
     db_company = (
@@ -193,7 +139,13 @@ def upload_company_logo(
             detail="File size must be less than 2MB",
         )
 
-    ext = os.path.splitext(file.filename)[1] if file.filename else ".jpg"
+    empresa = configuracion.bloquear(db, company_id)
+    try:
+        configuracion.comprobar_version(empresa, leer_version(if_match))
+    except configuracion.ConflictoConfiguracion as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc)) from exc
+    ext = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}[file.content_type]
     filename = f"{uuid.uuid4()}{ext}"
     logo_dir = os.path.join(settings.UPLOAD_DIR, "logos")
     try:
@@ -212,11 +164,17 @@ def upload_company_logo(
     with open(filepath, "wb") as f:
         f.write(content)
 
-    db_company.logo_url = f"/uploads/logos/{filename}"
-    db.commit()
-    db.refresh(db_company)
-
-    return {"logo_url": db_company.logo_url}
+    try:
+        db_company.logo_url = f"/uploads/logos/{filename}"
+        configuracion.avanzar(db_company)
+        configuracion.registrar(db, db_company, actor.id, "logo")
+        db.commit()
+        db.refresh(db_company)
+    except Exception:
+        db.rollback()
+        os.remove(filepath)
+        raise
+    return {"logo_url": db_company.logo_url, "version": db_company.version_configuracion}
 
 
 @router.get("/", response_model=List[company_schema.CompanyResponse])
@@ -235,10 +193,20 @@ def read_companies(
     else:
         raise HTTPException(status_code=403, detail="User has no company assigned")
     companies = query.offset(skip).limit(limit).all()
+    if current_user.is_superuser and not current_user.company_id and companies:
+        ids = [empresa.id for empresa in companies]
+        con_admin = {fila[0] for fila in db.query(user_model.User.company_id).filter(
+            user_model.User.company_id.in_(ids), user_model.User.is_active.is_(True),
+            user_model.User.role == "ADMINISTRADOR",
+        ).all()}
+        return [company_schema.CompanyResponse.model_validate(empresa).model_copy(
+            update={"tiene_administrador": empresa.id in con_admin}
+        ) for empresa in companies]
     return companies
 
 
-@router.get("/{company_id}", response_model=company_schema.CompanyResponse)
+@router.get("/{company_id}", response_model=company_schema.CompanyResponse,
+            dependencies=[Depends(require_permission("company", "read"))])
 def read_company(
     company_id: int,
     company_dep: company_model.Company = Depends(verify_company_membership),
@@ -251,25 +219,22 @@ def read_company(
 def update_company(
     company_id: int,
     company: company_schema.CompanyUpdate,
+    if_match: str | None = Header(None),
+    x_motivo: str | None = Header(None),
     company_dep: company_model.Company = Depends(verify_company_membership),
     db: Session = Depends(get_db),
     current_user: user_model.User = Depends(require_permission("company", "update")),
 ):
-    db_company = (
-        db.query(company_model.Company)
-        .filter(company_model.Company.id == company_id)
-        .first()
-    )
-    if not db_company:
-        raise HTTPException(status_code=404, detail="Company not found")
-
-    company_data = company.model_dump(exclude_unset=True)
-    for key, value in company_data.items():
-        setattr(db_company, key, value)
-
-    db.commit()
-    db.refresh(db_company)
-    return db_company
+    version = leer_version(if_match)
+    if "is_trial" in company.model_fields_set:
+        if not (current_user.is_superuser and not current_user.company_id):
+            raise HTTPException(403, "Solo la plataforma puede cambiar el período de prueba")
+        if company.is_trial is None:
+            raise HTTPException(422, "Indique el estado del período de prueba")
+    datos = company.model_dump(exclude_unset=True)
+    empresa = configuracion.bloquear(db, company_id)
+    ejecutar(db, lambda: configuracion.guardar(db, empresa, datos, current_user.id, version, unquote(x_motivo) if x_motivo else None))
+    return empresa
 
 
 # Dian Billing Range endpoints
@@ -281,6 +246,7 @@ def update_company(
 def create_billing_range(
     company_id: int,
     range_data: db_schema.DianBillingRangeCreate,
+    operacion=operacion_facturacion,
     company_dep: company_model.Company = Depends(verify_company_membership),
     db: Session = Depends(get_db),
     current_user: user_model.User = Depends(require_permission("company", "create")),
@@ -306,6 +272,7 @@ def create_billing_range(
 def list_billing_ranges(
     company_id: int,
     active: bool = False,
+    operacion=operacion_facturacion,
     company_dep: company_model.Company = Depends(verify_company_membership),
     db: Session = Depends(get_db),
     current_user: user_model.User = Depends(require_permission("company", "read")),
@@ -320,6 +287,7 @@ def list_billing_ranges(
 def get_next_billing_number(
     company_id: int,
     prefix: str,
+    operacion=operacion_facturacion,
     company_dep: company_model.Company = Depends(verify_company_membership),
     db: Session = Depends(get_db),
     current_user: user_model.User = Depends(require_permission("company", "read")),
@@ -338,6 +306,7 @@ def get_next_billing_number(
 def consume_billing_number(
     company_id: int,
     range_id: int,
+    operacion=operacion_facturacion,
     company_dep: company_model.Company = Depends(verify_company_membership),
     db: Session = Depends(get_db),
     current_user: user_model.User = Depends(require_permission("company", "update")),

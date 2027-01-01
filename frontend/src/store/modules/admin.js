@@ -61,11 +61,13 @@ const actions = {
     }
   },
 
-  async updateTenant({ commit }, { tenantId, tenantData }) {
+  async updateTenant({ commit }, { tenantId, tenantData, version, motivo }) {
     commit('setLoading', true)
     commit('clearError')
     try {
-      const res = await api.put(`/api/v1/companies/${tenantId}`, tenantData)
+      const res = await api.put(`/api/v1/companies/${tenantId}`, tenantData, {
+        headers: { 'If-Match': `"${version}"`, 'X-Motivo': encodeURIComponent(motivo || '') }
+      })
       commit('setCurrentTenant', res.data)
       return res
     } catch (err) {

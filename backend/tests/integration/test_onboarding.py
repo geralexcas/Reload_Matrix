@@ -136,10 +136,10 @@ class TestOnboardingFlow:
             headers=platform_admin_headers,
         )
         assert resp.status_code == 400
-        assert "already exists" in resp.json()["detail"].lower()
+        assert "ya está registrado" in resp.json()["detail"].lower()
 
     def test_default_chart_of_accounts_created(
-        self, client, platform_admin_headers
+        self, client, platform_admin_headers, db_session
     ):
         """Onboarding auto-creates the default PUC chart of accounts."""
         company_data = {
@@ -167,6 +167,6 @@ class TestOnboardingFlow:
             f"/api/v1/accounting/chart-of-accounts/?company_id={company_id}",
             headers=platform_admin_headers,
         )
-        assert resp.status_code == 200
-        accounts = resp.json()
-        assert len(accounts) > 0
+        assert resp.status_code == 403  # La empresa aún está pendiente.
+        from app.models.sql.accounting.chart_of_accounts import ChartOfAccounts
+        assert db_session.query(ChartOfAccounts).filter_by(company_id=company_id).count() > 0

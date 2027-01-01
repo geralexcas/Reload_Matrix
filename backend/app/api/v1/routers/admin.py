@@ -17,6 +17,8 @@ from app.services.permission_service import assign_role_permissions, seed_permis
 
 
 router = APIRouter()
+lector_usuarios = Depends(require_permission("users", "read"))
+editor_usuarios = Depends(require_permission("users", "update"))
 
 
 # ===== USER MANAGEMENT =====
@@ -378,12 +380,12 @@ def create_permission(
 def get_user_permissions(
     user_id: int,
     db: Session = Depends(get_db),
-    current_user: user_model.User = Depends(get_current_superuser),
+    current_user: user_model.User = lector_usuarios,
 ):
     """Get permissions assigned to a user (superuser only)."""
     user = db.query(user_model.User).filter(user_model.User.id == user_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+    if not user or current_user.company_id and user.company_id != current_user.company_id:
+        raise HTTPException(status_code=404, detail="Usuario inexistente")
     return user.permissions if hasattr(user, "permissions") else []
 
 
@@ -392,12 +394,12 @@ def assign_permission(
     user_id: int,
     permission_id: int,
     db: Session = Depends(get_db),
-    current_user: user_model.User = Depends(get_current_superuser),
+    current_user: user_model.User = editor_usuarios,
 ):
     """Assign a permission to a user (superuser only)."""
     user = db.query(user_model.User).filter(user_model.User.id == user_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+    if not user or current_user.company_id and user.company_id != current_user.company_id:
+        raise HTTPException(status_code=404, detail="Usuario inexistente")
     perm = db.query(Permission).filter(Permission.id == permission_id).first()
     if not perm:
         raise HTTPException(status_code=404, detail="Permission not found")
@@ -412,12 +414,12 @@ def remove_permission(
     user_id: int,
     permission_id: int,
     db: Session = Depends(get_db),
-    current_user: user_model.User = Depends(get_current_superuser),
+    current_user: user_model.User = editor_usuarios,
 ):
     """Remove a permission from a user (superuser only)."""
     user = db.query(user_model.User).filter(user_model.User.id == user_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+    if not user or current_user.company_id and user.company_id != current_user.company_id:
+        raise HTTPException(status_code=404, detail="Usuario inexistente")
     perm = db.query(Permission).filter(Permission.id == permission_id).first()
     if not perm:
         raise HTTPException(status_code=404, detail="Permission not found")

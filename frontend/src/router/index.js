@@ -22,7 +22,14 @@ const routes = [
   {
     path: '/setup',
     name: 'setup',
-    component: () => import('@/views/Company/SetupView.vue')
+    redirect: '/companies',
+    meta: { requiresAuth: true }
+  },
+  {
+    path: '/configuracion-pendiente',
+    name: 'configuracion-pendiente',
+    component: () => import('@/views/Company/ConfiguracionPendienteView.vue'),
+    meta: { requiresAuth: true }
   },
   {
     path: '/dashboard',
@@ -38,7 +45,7 @@ const routes = [
       {
         path: '/companies',
         name: 'companies',
-        component: () => import('@/views/Company/SetupView.vue')
+        component: () => import('@/views/Company/ConfiguracionEmpresaView.vue')
       },
       {
         path: '/partners',
@@ -264,38 +271,46 @@ const router = createRouter({
 
 router.beforeEach(async (to, from, next) => {
   const isLoggedIn = store.getters['auth/isLoggedIn']
-
-  if (to.matched.some(record => record.meta.requiresAuth)) {
-    if (!isLoggedIn) {
-      next({ name: 'login', query: { redirect: to.fullPath } })
-      return
-    }
-    // Fetch profile if not loaded yet (needed for platformAdmin check)
-    if (!store.getters['auth/user']) {
-      try {
-        await store.dispatch('auth/fetchProfile')
-      } catch (e) {
-        next({ name: 'login' })
-        return
-      }
-    }
-    // Platform admin guard
-    if (to.matched.some(record => record.meta.platformAdmin)) {
-      if (!store.getters['auth/isPlatformAdmin']) {
-        next({ name: 'dashboard' })
-        return
-      }
-    }
-    next()
-  } else if (to.matched.some(record => record.meta.guest)) {
-    if (isLoggedIn) {
-      next({ name: 'dashboard' })
-    } else {
-      next()
-    }
-  } else {
-    next()
+  const protectedRoute = to.matched.some(record => record.meta.requiresAuth)
+  if (!protectedRoute) {
+    if (to.matched.some(record => record.meta.guest) && isLoggedIn) next({ name: 'dashboard' })
+    else next()
+    return
   }
+  if (!isLoggedIn) {
+    next({ name: 'login', query: { redirect: to.fullPath } })
+    return
+  }
+  let user
+  try {
+    user = await store.dispatch('auth/fetchProfile')
+  } catch (error) {
+    if (error.response?.status === 401) next({ name: 'login' })
+    else {
+      // La vista de configuración puede mostrar el error y permitir reintentar.
+      if (store.getters['auth/user']?.estado_configuracion === 'pendiente' && to.name !== 'companies' && to.name !== 'configuracion-pendiente') {
+        next({ name: 'configuracion-pendiente' })
+      } else if (to.name === 'configuracion-pendiente') next()
+      else next(false)
+    }
+    return
+  }
+  if (to.matched.some(record => record.meta.platformAdmin) && !store.getters['auth/isPlatformAdmin']) {
+    next({ name: 'dashboard' })
+    return
+  }
+  if (user.estado_configuracion === 'pendiente' && user.company_id) {
+    const puedeEditar = ['company:read', 'company:update'].every(p => (user.permissions || []).includes(p))
+    const destino = puedeEditar ? 'companies' : 'configuracion-pendiente'
+    if (to.name !== destino) next({ name: destino })
+    else next()
+    return
+  }
+  if (to.name === 'configuracion-pendiente') {
+    next({ name: store.getters['auth/isPlatformAdmin'] ? 'platform-tenants' : 'dashboard' })
+    return
+  }
+  next()
 })
 
 export default router

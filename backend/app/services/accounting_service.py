@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from datetime import date, time, timedelta
 from app.services.accounting_integrity import BOGOTA
-from app.services.fiscal_rules import cutoff_day
+from app.services.fiscal_rules import cutoff_day, local_day
 
 from app.models.sql.accounting.chart_of_accounts import ChartOfAccounts
 from app.models.sql.accounting.journal_entry import JournalEntry
@@ -478,9 +478,9 @@ class AccountingService:
         ]
         
         if date_from:
-            date_filter.append(JournalEntry.entry_date >= datetime.combine(cutoff_day(date_from),time.min,BOGOTA))
+            date_filter.append(JournalEntry.entry_date >= datetime.combine(cutoff_day(date_from), time.min, BOGOTA).astimezone(timezone.utc))
         if date_to:
-            end_of_day = datetime.combine(cutoff_day(date_to)+timedelta(days=1),time.min,BOGOTA)
+            end_of_day = datetime.combine(cutoff_day(date_to) + timedelta(days=1), time.min, BOGOTA).astimezone(timezone.utc)
             date_filter.append(JournalEntry.entry_date < end_of_day)
 
         result_accounts = []
@@ -584,9 +584,9 @@ class AccountingService:
 
         date_filter = []
         if date_from:
-            date_filter.append(JournalEntry.entry_date >= datetime.combine(cutoff_day(date_from),time.min,BOGOTA))
+            date_filter.append(JournalEntry.entry_date >= datetime.combine(cutoff_day(date_from), time.min, BOGOTA).astimezone(timezone.utc))
         if date_to:
-            end_of_day = datetime.combine(cutoff_day(date_to)+timedelta(days=1),time.min,BOGOTA)
+            end_of_day = datetime.combine(cutoff_day(date_to) + timedelta(days=1), time.min, BOGOTA).astimezone(timezone.utc)
             date_filter.append(JournalEntry.entry_date < end_of_day)
 
         result_accounts = []
@@ -953,7 +953,7 @@ class AccountingService:
         # Buscamos asientos publicados que afecten cuentas de gastos (que empiecen por 5)
         je_filter = [JournalEntry.is_posted == True, JournalEntry.company_id == company_id]
         if date_from:
-            je_filter.append(JournalEntry.entry_date >= datetime.combine(cutoff_day(date_from),time.min,BOGOTA))
+            je_filter.append(JournalEntry.entry_date >= datetime.combine(cutoff_day(date_from), time.min, BOGOTA).astimezone(timezone.utc))
         if date_to:
             je_filter.append(JournalEntry.entry_date <= date_to)
 
@@ -1186,7 +1186,7 @@ class AccountingService:
         return "Bimestre actual"
 
     def create_default_chart_of_accounts(
-        self, company_id: int, commit: bool = False
+        self, company_id: int, commit: bool = False, ajustar_iva_heredado: bool = True
     ) -> List[ChartOfAccounts]:
         """
         Create a default chart of accounts for a new company based on Colombian accounting standards.
@@ -1592,7 +1592,7 @@ class AccountingService:
             .filter(company_model.Company.id == company_id)
             .first()
         )
-        if company and company.regimen in ("SIMPLE", "NO_RESPONSABLE"):
+        if ajustar_iva_heredado and company and company.regimen in ("SIMPLE", "NO_RESPONSABLE"):
             iva_soportado = self._get_account_by_code(company_id, "2408", allow_inactive=True)
             if iva_soportado and iva_soportado.is_active:
                 iva_soportado.is_active = False
@@ -2205,7 +2205,7 @@ class AccountingService:
             raise ValueError("Company not found")
 
         now = datetime.now(timezone.utc)
-        date_from = date_from or datetime(now.year, 1, 1, tzinfo=timezone.utc)
+        date_from = date_from or date(local_day(now).year, 1, 1)
         date_to = date_to or now
 
         ingresos = self._get_account_balance_by_type(
@@ -2341,9 +2341,9 @@ class AccountingService:
         )
 
         if date_from:
-            query = query.filter(JournalEntry.entry_date >= datetime.combine(cutoff_day(date_from),time.min,BOGOTA))
+            query = query.filter(JournalEntry.entry_date >= datetime.combine(cutoff_day(date_from), time.min, BOGOTA).astimezone(timezone.utc))
         if date_to:
-            query = query.filter(JournalEntry.entry_date < datetime.combine(cutoff_day(date_to)+timedelta(days=1),time.min,BOGOTA))
+            query = query.filter(JournalEntry.entry_date < datetime.combine(cutoff_day(date_to) + timedelta(days=1), time.min, BOGOTA).astimezone(timezone.utc))
 
         query = query.group_by(
             ChartOfAccounts.id, ChartOfAccounts.code, ChartOfAccounts.name

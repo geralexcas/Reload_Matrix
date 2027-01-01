@@ -17,6 +17,7 @@
             <th scope="col" role="columnheader">NIT</th>
             <th scope="col" role="columnheader">Régimen</th>
             <th scope="col" role="columnheader">Estado</th>
+            <th scope="col" role="columnheader">Configuración</th>
             <th scope="col" role="columnheader">Período de prueba</th>
             <th scope="col" role="columnheader">Acciones</th>
           </tr>
@@ -31,6 +32,10 @@
               <span :class="['badge', t.is_active ? 'badge-success' : 'badge-danger']">
                 {{ t.is_active ? 'Activo' : 'Inactivo' }}
               </span>
+            </td>
+            <td role="cell" data-etiqueta="Configuración">
+              {{ t.estado_configuracion || 'heredada' }}
+              <span v-if="t.tiene_administrador === false && t.estado_configuracion === 'pendiente'"> · Sin administrador asignado</span>
             </td>
             <td role="cell" data-etiqueta="Período de prueba">
               <span class="badge badge-prueba">{{ estadoPrueba(t) }}</span>

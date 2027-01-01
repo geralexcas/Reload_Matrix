@@ -80,7 +80,20 @@
             {{ tenant.is_active ? 'Desactivar' : 'Activar' }}
           </button>
         </div>
-        <div v-if="saveError" class="error-message" role="alert">{{ saveError }}</div>
+        <div class="tenant-form">
+        <h3>Capacidades contratadas</h3>
+        <p>Estado de configuración · {{ estadoConfiguracion }}</p>
+        <label for="plan-empresa">Plan</label>
+        <select id="plan-empresa" v-model="plan">
+          <option value="">Sin asignación explícita</option>
+          <option v-for="(etiqueta, clave) in etiquetas" :key="clave" :value="clave">{{ etiqueta }}</option>
+        </select>
+        <label for="motivo-capacidades">Motivo del cambio de capacidades o identidad</label>
+        <input id="motivo-capacidades" v-model="motivoConfiguracion" maxlength="500" />
+        <button type="button" :disabled="saving || !plan || plan === planOriginal || !motivoConfiguracion.trim()"
+                @click="guardarCapacidades">Guardar capacidades</button>
+      </div>
+      <div v-if="saveError" class="error-message" role="alert">{{ saveError }}</div>
         <div v-if="saveSuccess" class="success-message" role="status">Cambios guardados</div>
       </form>
 
@@ -188,6 +201,8 @@
 
 <script>
 import { estadoPrueba } from '@/utils/periodoPrueba'
+import api from '@/services/api'
+import { capacidadesPorPlan, etiquetasPlan, planDeCapacidades } from '@/utils/capacidadesEmpresa'
 
 export default {
   name: 'TenantDetailView',
@@ -195,6 +210,8 @@ export default {
     return {
       loading: true,
       saving: false,
+      versionConfiguracion: null, plan: '', planOriginal: '', etiquetas: etiquetasPlan,
+      motivoConfiguracion: '', estadoConfiguracion: '',
       loadingUsers: true,
       saveError: null,
       saveSuccess: false,
@@ -242,11 +259,34 @@ export default {
       try {
         await this.$store.dispatch('admin/fetchTenant', this.tenantId)
         this.populateForm()
+        await this.cargarConfiguracion()
       } catch (err) {
         console.error('Error fetching tenant:', err)
       } finally {
         this.loading = false
       }
+    },
+    async cargarConfiguracion() {
+      const { data } = await api.get(`/api/v1/companies/${this.tenantId}/configuracion-inicial`)
+      this.versionConfiguracion = data.version
+      this.plan = planDeCapacidades(data.capacidades)
+      this.planOriginal = this.plan
+      this.estadoConfiguracion = data.estado
+    },
+    async guardarCapacidades() {
+      this.saveError = null
+      this.saving = true
+      try {
+        const { data } = await api.put(`/api/v1/companies/${this.tenantId}/capacidades`, {
+          capacidades: capacidadesPorPlan[this.plan], motivo: this.motivoConfiguracion
+        }, { headers: { 'If-Match': `"${this.versionConfiguracion}"` } })
+        this.versionConfiguracion = data.version
+        this.planOriginal = this.plan
+        this.motivoConfiguracion = ''
+        this.saveSuccess = true
+      } catch (err) {
+        this.saveError = err.response?.data?.detail || 'Error al guardar capacidades'
+      } finally { this.saving = false }
     },
     async fetchUsers() {
       this.loadingUsers = true
@@ -281,7 +321,8 @@ export default {
         if (enPrueba !== null && enPrueba !== this.tenant.is_trial) {
           tenantData.is_trial = enPrueba
         }
-        await this.$store.dispatch('admin/updateTenant', { tenantId: this.tenantId, tenantData })
+        await this.$store.dispatch('admin/updateTenant', { tenantId: this.tenantId, tenantData, version: this.versionConfiguracion, motivo: this.motivoConfiguracion })
+        await this.cargarConfiguracion()
         this.saveSuccess = true
         setTimeout(() => { this.saveSuccess = false }, 2000)
       } catch (err) {

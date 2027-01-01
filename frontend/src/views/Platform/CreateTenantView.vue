@@ -61,6 +61,14 @@
         </div>
       </div>
 
+      <div class="form-group">
+        <label for="plan">Capacidades contratadas *</label>
+        <select id="plan" v-model="plan" required>
+          <option value="">Seleccione un plan</option>
+          <option v-for="(etiqueta, clave) in etiquetas" :key="clave" :value="clave">{{ etiqueta }}</option>
+        </select>
+      </div>
+
       <h3>Usuario Administrador Inicial</h3>
       <div class="form-group">
         <label>Nombre Completo *</label>
@@ -90,11 +98,15 @@
 </template>
 
 <script>
+import { capacidadesPorPlan, etiquetasPlan } from '@/utils/capacidadesEmpresa'
+
 export default {
   name: 'CreateTenantView',
   data() {
     return {
       loading: false,
+      plan: "",
+      etiquetas: etiquetasPlan,
       error: null,
       success: null,
       form: {
@@ -123,7 +135,7 @@ export default {
       this.error = null
       this.success = null
       try {
-        const payload = { ...this.form, admin_user: { ...this.adminForm } }
+        const payload = { ...this.form, capacidades: capacidadesPorPlan[this.plan], admin_user: { ...this.adminForm } }
         await this.$store.dispatch('admin/createTenant', payload)
         this.success = 'Empresa creada exitosamente'
         setTimeout(() => {

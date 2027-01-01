@@ -1,12 +1,15 @@
-from fastapi import Depends, HTTPException, status
-from sqlalchemy.orm import Session
-from jose import jwt, JWTError
+from typing import Annotated
 
-from app.core.database import get_db
-from app.core.config import settings
+from fastapi import Depends, HTTPException, status
+from jose import JWTError, jwt
+from sqlalchemy.orm import Session
+
 from app.core import security
+from app.core.config import settings
+from app.core.database import get_db
 from app.core.tenant_context import current_tenant_id
-from app.models.sql import user as user_model, company as company_model
+from app.models.sql import company as company_model
+from app.models.sql import user as user_model
 
 
 async def get_current_user(
@@ -53,6 +56,9 @@ async def get_current_user(
     if user is None:
         raise credentials_exception
 
+    if not user.is_active:
+        raise HTTPException(status_code=403, detail="Usuario inactivo")
+
     # Validate tenant claim: if token has cid, it must match user's current
     # company_id.  Divergence means company assignment changed → force re-login.
     if token_cid is not None and user.company_id and token_cid != user.company_id:
@@ -66,6 +72,9 @@ async def get_current_user(
         from app.models.sql.company_archive import CompanyArchive
         if db.get(CompanyArchive, user.company_id):
             raise HTTPException(status_code=403, detail="La empresa está archivada")
+        empresa = db.get(company_model.Company, user.company_id)
+        if not empresa or not empresa.is_active:
+            raise HTTPException(status_code=403, detail="La empresa está inactiva")
 
     # Set tenant context for ORM auto-filter + RLS (the before_cursor_execute
     # event in tenant_context reads this ContextVar and sets app.tenant_id on
@@ -89,13 +98,13 @@ async def get_current_active_user(
 async def get_current_superuser(
     current_user: user_model.User = Depends(get_current_user),
 ) -> user_model.User:
-    if not current_user.is_superuser:
-        raise HTTPException(status_code=403, detail="Not enough permissions")
+    if not current_user.is_superuser or current_user.company_id:
+        raise HTTPException(status_code=403, detail="Se requiere administración de plataforma")
     return current_user
 
 
 async def get_current_platform_admin(
-    current_user: user_model.User = Depends(get_current_user),
+    current_user: user_model.User = Depends(get_current_active_user),
 ) -> user_model.User:
     """Platform admin: superuser WITHOUT company_id (global admin, tenant onboarding)."""
     if not current_user.is_superuser or current_user.company_id:
@@ -108,7 +117,7 @@ async def get_current_platform_admin(
 
 def verify_company_membership(
     company_id: int,
-    current_user: user_model.User = Depends(get_current_user),
+    current_user: user_model.User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ) -> company_model.Company:
     from app.models.sql.company_archive import CompanyArchive
@@ -154,6 +163,10 @@ def require_permission(module: str, action: str):
         current_user: user_model.User = Depends(get_current_active_user),
         db: Session = Depends(get_db),
     ) -> user_model.User:
+        if current_user.company_id and module != "company":
+            empresa = db.get(company_model.Company, current_user.company_id)
+            if empresa and empresa.estado_configuracion == "pendiente":
+                raise HTTPException(403, "Complete la configuración inicial de la empresa")
         # Solo el platform-admin (superuser sin company_id) bypassea la
         # verificacion de permisos.  Los tenant-superusers (con company_id)
         # deben tener el permiso explicito (audit C2: bypass global roto).
@@ -180,3 +193,17 @@ def require_permission(module: str, action: str):
         return current_user
 
     return _check_permission
+
+
+def exigir_operacion_empresa(capacidad=None):
+    """Control adicional para todos los endpoints operativos de una empresa."""
+    async def verificar(
+        empresa: Annotated[company_model.Company, Depends(verify_company_membership)],
+        actor: Annotated[user_model.User, Depends(get_current_active_user)],
+    ):
+        if empresa.estado_configuracion == "pendiente":
+            raise HTTPException(403, "Complete la configuración inicial de la empresa")
+        if (empresa.estado_configuracion != "heredada" or empresa.capacidades is not None) and capacidad and capacidad not in (empresa.capacidades or []):
+            raise HTTPException(403, "La capacidad no está contratada")
+        return empresa
+    return verificar
