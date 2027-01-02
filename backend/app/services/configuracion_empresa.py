@@ -28,7 +28,7 @@ def validar_capacidades(capacidades):
 def digito_nit(nit):
     if not isinstance(nit, str) or not re.fullmatch(r"[0-9]{5,20}", nit):
         return None
-    pesos = (71, 67, 59, 53, 47, 43, 41, 37, 29, 23, 19, 17, 13, 7, 3)
+    pesos = (3, 7, 13, 17, 19, 23, 29, 37, 41, 43, 47, 53, 59, 67, 71)
     resto = sum(int(d) * pesos[i % len(pesos)] for i, d in enumerate(reversed(nit))) % 11
     return str(resto) if resto in (0, 1) else str(11 - resto)
 

@@ -33,10 +33,10 @@ def con_version(headers, version):
 
 
 def test_finaliza_con_digito_uno_cuando_el_residuo_es_uno(client, platform_admin_headers):
-    # Este NIT produce residuo 1 en el cálculo módulo 11.
-    assert digito_nit("362950628") == "1"
+    # Ejemplo publicado en la Orden Administrativa 4 de 1989 de la DIAN.
+    assert digito_nit("860324218") == "1"
     datos = {
-        "name": "Empresa de prueba", "nit": "362950628", "dv": "1",
+        "name": "Empresa de prueba", "nit": "860324218", "dv": "1",
         "legal_representative": "Representante de prueba", "regimen": "COMUN",
         "fecha_inicio_actividades": "2026-01-01", "responsable_iva": False,
         "admin_user": {"email": "nuevo@example.com", "username": "nuevo_admin",
@@ -135,7 +135,7 @@ def test_identidad_y_contratos(client, platform_admin_headers):
     cab = ingresar(client)
     ruta = f"{BASE}/{cid}/configuracion-inicial"
     assert client.patch(ruta, headers=con_version(cab, 1), json={"datos": {"estado": "completada"}}).status_code == 422
-    assert client.patch(ruta, headers=con_version(cab, 1), json={"datos": {"dv": "1"}, "motivo": "Prueba"}).status_code == 422
+    assert client.patch(ruta, headers=con_version(cab, 1), json={"datos": {"dv": "2"}, "motivo": "Prueba"}).status_code == 422
     assert client.patch(ruta, headers=con_version(cab, 1), json={"datos": {"name": "Nuevo"}}).status_code == 422
     assert client.patch(ruta, headers=con_version(cab, 1),
                         json={"datos": {"name": "Nuevo"}, "motivo": "Corrección"}).status_code == 200

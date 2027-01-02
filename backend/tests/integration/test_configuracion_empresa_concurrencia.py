@@ -15,7 +15,7 @@ pytestmark = pytest.mark.skipif(os.getenv("TEST_DB") != "postgres", reason="Requ
 
 
 def test_dos_finalizaciones_registran_un_evento(db_session, test_user):
-    empresa = Company(name="Prueba concurrente", nit="900333333", dv="6",
+    empresa = Company(name="Prueba concurrente", nit="900333333", dv="1",
                       legal_representative="Prueba", fecha_inicio_actividades=date(2026, 1, 1),
                       regimen="COMUN", responsable_iva=False,
                       capacidades=servicio.validar_capacidades(["inventario", "pos", "facturacion_basica"]))
