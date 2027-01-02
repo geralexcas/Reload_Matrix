@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import store from '@/store'
+import { resolverNavegacion } from './guardiaSesion'
 
 const routes = [
   {
@@ -269,48 +270,6 @@ const router = createRouter({
   routes
 })
 
-router.beforeEach(async (to, from, next) => {
-  const isLoggedIn = store.getters['auth/isLoggedIn']
-  const protectedRoute = to.matched.some(record => record.meta.requiresAuth)
-  if (!protectedRoute) {
-    if (to.matched.some(record => record.meta.guest) && isLoggedIn) next({ name: 'dashboard' })
-    else next()
-    return
-  }
-  if (!isLoggedIn) {
-    next({ name: 'login', query: { redirect: to.fullPath } })
-    return
-  }
-  let user
-  try {
-    user = await store.dispatch('auth/fetchProfile')
-  } catch (error) {
-    if (error.response?.status === 401) next({ name: 'login' })
-    else {
-      // La vista de configuración puede mostrar el error y permitir reintentar.
-      if (store.getters['auth/user']?.estado_configuracion === 'pendiente' && to.name !== 'companies' && to.name !== 'configuracion-pendiente') {
-        next({ name: 'configuracion-pendiente' })
-      } else if (to.name === 'configuracion-pendiente') next()
-      else next(false)
-    }
-    return
-  }
-  if (to.matched.some(record => record.meta.platformAdmin) && !store.getters['auth/isPlatformAdmin']) {
-    next({ name: 'dashboard' })
-    return
-  }
-  if (user.estado_configuracion === 'pendiente' && user.company_id) {
-    const puedeEditar = ['company:read', 'company:update'].every(p => (user.permissions || []).includes(p))
-    const destino = puedeEditar ? 'companies' : 'configuracion-pendiente'
-    if (to.name !== destino) next({ name: destino })
-    else next()
-    return
-  }
-  if (to.name === 'configuracion-pendiente') {
-    next({ name: store.getters['auth/isPlatformAdmin'] ? 'platform-tenants' : 'dashboard' })
-    return
-  }
-  next()
-})
+router.beforeEach(to => resolverNavegacion(to, store))
 
 export default router

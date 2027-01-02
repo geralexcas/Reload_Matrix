@@ -1,5 +1,7 @@
 # Reload Matrix - Guia para Agentes de IA
 
+**Ruta local de trabajo del propietario:** `/home/geralexcas/Reload_Matrix`. Usar esta carpeta para los comandos y cambios de este proyecto en el equipo del propietario.
+
 ## Resumen del Proyecto
 
 Reload Matrix es un sistema ERP (Enterprise Resource Planning) para tiendas de tecnologia y talleres de reparacion en Colombia. Es un monorepo con backend Python/FastAPI y frontend Vue.js 3, orquestado con Docker Compose.
