@@ -5,12 +5,15 @@
     <p v-if="revision">Hay una revisión del perfil solicitada.</p>
     <p v-if="cargando" role="status">Cargando configuración…</p>
     <p v-if="error" role="alert">{{ error }}</p>
+    <ul v-if="erroresCampos.length" aria-label="Campos que requieren atención">
+      <li v-for="(item, indice) in erroresCampos" :key="indice">{{ etiquetaCampo(item.campo) }} · {{ item.mensaje }}</li>
+    </ul>
     <p v-if="mensaje" role="status">{{ mensaje }}</p>
     <button v-if="!cargando && !version" type="button" @click="cargar">Reintentar carga</button>
     <template v-if="version">
       <p>Capacidades contratadas · {{ capacidades.join(', ') || 'Configuración heredada' }}</p>
       <ul v-if="pendientes.length" aria-label="Datos pendientes">
-        <li v-for="campo in pendientes" :key="campo">{{ campo }}</li>
+        <li v-for="item in pendientes" :key="item.campo">{{ etiquetaCampo(item.campo) }} · {{ item.mensaje }}</li>
       </ul>
       <form @submit.prevent="guardar">
         <fieldset :disabled="!puedeEditar || ocupado">
@@ -80,13 +83,18 @@ const campos = [
   { clave: 'repair_footer_note', etiqueta: 'Texto al pie de orden de taller' }
 ]
 
+function etiquetaCampo(campo) {
+  const etiquetas = { regimen: 'Régimen', responsable_iva: 'Responsable de IVA', capacidades: 'Capacidades contratadas' }
+  return campos.find(item => item.clave === campo)?.etiqueta || etiquetas[campo] || campo
+}
+
 export default {
   name: 'ConfiguracionEmpresaView',
   data() {
     return {
       campos, form: {}, original: {}, estado: '', revision: false, capacidades: [],
       pendientes: [], version: null, logo: '', archivo: null, motivo: '', motivoRevision: '',
-      cargando: false, ocupado: false, error: '', mensaje: '', solicitud: 0
+      cargando: false, ocupado: false, error: '', erroresCampos: [], mensaje: '', solicitud: 0
     }
   },
   computed: {
@@ -107,6 +115,7 @@ export default {
       this.solicitud++
       this.form = {}; this.original = {}; this.version = null
       this.logo = ''; this.archivo = null; this.error = ''; this.mensaje = ''
+      this.erroresCampos = []; this.pendientes = []
       this.motivo = ''; this.motivoRevision = ''; this.estado = ''
     },
     aplicar(datos) {
@@ -114,7 +123,7 @@ export default {
       this.estado = datos.estado
       this.revision = datos.revision_solicitada
       this.capacidades = datos.capacidades || []
-      this.pendientes = Object.values(datos.pendientes || {})
+      this.pendientes = Object.entries(datos.pendientes || {}).map(([campo, mensaje]) => ({ campo, mensaje }))
       this.logo = datos.logo_url ? (api.defaults?.baseURL || '') + datos.logo_url : ''
       const form = {}
       for (const campo of campos) form[campo.clave] = datos[campo.clave] ?? ''
@@ -139,10 +148,21 @@ export default {
       }
     },
     cabecera() { return { 'If-Match': `"${this.version}"` } },
+    etiquetaCampo,
     mostrarError(e) {
       const detalle = e.response?.data?.detail
+      this.erroresCampos = []
       if (e.response?.status === 409) this.error = 'La empresa cambió. Revise su borrador antes de recargar.'
-      else if (typeof detalle === 'object' && detalle) this.error = Object.values(detalle).join(' · ')
+      else if (e.response?.status === 422 && detalle && typeof detalle === 'object') {
+        this.error = 'No fue posible guardar o finalizar. Revise los datos indicados.'
+        this.erroresCampos = Array.isArray(detalle)
+          ? detalle.map(item => ({
+            campo: (item.loc || []).filter(parte => parte !== 'body' && parte !== 'datos').join('.'),
+            mensaje: item.msg || 'Valor inválido'
+          }))
+          : Object.entries(detalle).map(([campo, mensaje]) => ({ campo, mensaje: String(mensaje) }))
+      }
+      else if (typeof detalle === 'object' && detalle) this.error = 'No fue posible completar la solicitud. Revise los datos.'
       else this.error = detalle || 'No fue posible completar la solicitud. Puede reintentar.'
     },
     async persistir() {
@@ -155,13 +175,13 @@ export default {
       this.aplicar(data)
     },
     async guardar() {
-      this.ocupado = true; this.error = ''; this.mensaje = ''
+      this.ocupado = true; this.error = ''; this.erroresCampos = []; this.mensaje = ''
       try { await this.persistir(); this.mensaje = 'Cambios guardados.' }
       catch (e) { this.mostrarError(e) }
       finally { this.ocupado = false }
     },
     async finalizar() {
-      this.ocupado = true; this.error = ''; this.mensaje = ''
+      this.ocupado = true; this.error = ''; this.erroresCampos = []; this.mensaje = ''
       try {
         await this.persistir()
         await api.post(this.ruta() + '/finalizar', null, { headers: this.cabecera() })

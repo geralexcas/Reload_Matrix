@@ -30,7 +30,7 @@ def digito_nit(nit):
         return None
     pesos = (71, 67, 59, 53, 47, 43, 41, 37, 29, 23, 19, 17, 13, 7, 3)
     resto = sum(int(d) * pesos[i % len(pesos)] for i, d in enumerate(reversed(nit))) % 11
-    return "0" if resto == 0 else "K" if resto == 1 else str(11 - resto)
+    return str(resto) if resto in (0, 1) else str(11 - resto)
 
 
 def pendientes(empresa):
@@ -42,7 +42,7 @@ def pendientes(empresa):
     esperado = digito_nit(empresa.nit)
     if esperado is None:
         errores["nit"] = "Ingrese un NIT válido"
-    if esperado not in tuple("0123456789") or empresa.dv != esperado:
+    if esperado is None or empresa.dv != esperado:
         errores["dv"] = "El dígito debe ser numérico y corresponder al NIT"
     if empresa.responsable_iva is None:
         errores["responsable_iva"] = "Indique si la empresa es responsable de IVA"

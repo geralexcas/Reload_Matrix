@@ -32,6 +32,24 @@ def con_version(headers, version):
     return {**headers, "If-Match": f'"{version}"'}
 
 
+def test_finaliza_con_digito_uno_cuando_el_residuo_es_uno(client, platform_admin_headers):
+    # Este NIT produce residuo 1 en el cálculo módulo 11.
+    assert digito_nit("362950628") == "1"
+    datos = {
+        "name": "Empresa de prueba", "nit": "362950628", "dv": "1",
+        "legal_representative": "Representante de prueba", "regimen": "COMUN",
+        "fecha_inicio_actividades": "2026-01-01", "responsable_iva": False,
+        "admin_user": {"email": "nuevo@example.com", "username": "nuevo_admin",
+                       "password": "Prueba@1234", "full_name": "Administrador"},
+    }
+    alta = client.post(BASE + "/", json=datos, headers=platform_admin_headers)
+    assert alta.status_code == 201, alta.text
+    ruta = f"{BASE}/{alta.json()['id']}/configuracion-inicial"
+    final = client.post(ruta + "/finalizar", headers=con_version(ingresar(client), 1))
+    assert final.status_code == 200, final.text
+    assert final.json()["estado"] == "completada"
+
+
 def test_alta_finalizacion_y_operacion(client, platform_admin_headers, db_session):
     cid = crear_empresa(client, platform_admin_headers)
     cab = ingresar(client)

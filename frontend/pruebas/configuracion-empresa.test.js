@@ -56,6 +56,42 @@ it('conserva el borrador al recibir conflicto', async () => {
   wrapper.unmount()
 })
 
+it('identifica los campos pendientes al finalizar y permite corregirlos', async () => {
+  api.get.mockResolvedValue({ data: datos })
+  api.post.mockRejectedValueOnce({
+    response: { status: 422, data: { detail: { responsable_iva: 'Indique si la empresa es responsable de IVA' } } }
+  })
+  const { wrapper } = montar()
+  await flushPromises()
+  await wrapper.findAll('button').find(b => b.text() === 'Finalizar configuración').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[role="alert"]').text()).toContain('Revise los datos')
+  expect(wrapper.get('[aria-label="Campos que requieren atención"]').text()).toContain('Responsable de IVA')
+  await wrapper.get('#iva').setValue(false)
+  api.patch.mockResolvedValue({ data: { ...datos, version: 2, responsable_iva: false, pendientes: {} } })
+  api.post.mockResolvedValue({ data: { estado: 'completada', version: 3 } })
+  await wrapper.findAll('button').find(b => b.text() === 'Finalizar configuración').trigger('click')
+  await flushPromises()
+  expect(api.post).toHaveBeenLastCalledWith('/api/v1/companies/8/configuracion-inicial/finalizar', null,
+    { headers: { 'If-Match': '"2"' } })
+  expect(wrapper.find('[aria-label="Campos que requieren atención"]').exists()).toBe(false)
+  wrapper.unmount()
+})
+
+it('muestra errores de validación con nombre de campo', async () => {
+  api.get.mockResolvedValue({ data: datos })
+  api.patch.mockRejectedValue({
+    response: { status: 422, data: { detail: [{ loc: ['body', 'datos', 'dv'], msg: 'Valor inválido' }] } }
+  })
+  const { wrapper } = montar()
+  await flushPromises()
+  await wrapper.get('#dv').setValue('2')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(wrapper.get('[aria-label="Campos que requieren atención"]').text()).toContain('Dígito de verificación')
+  wrapper.unmount()
+})
+
 it('reconoce combinaciones de capacidades', () => {
   expect(planDeCapacidades(['taller', 'pos', 'inventario', 'facturacion_basica'])).toBe('basico_taller')
   expect(planDeCapacidades(null)).toBe('')
